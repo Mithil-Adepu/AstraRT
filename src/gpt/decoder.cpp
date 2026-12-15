@@ -106,8 +106,8 @@ struct Decoder::State {
     }
   }
   Status run(bool append, Span<const int> ids, Span<float> out, int pad) {
-    const auto [cap, d, heads, depth, v] = cfg;
-    (void)depth;
+    const size_t cap = cfg.capacity, d = cfg.width, heads = cfg.heads,
+                 v = cfg.vocab;
     const size_t start = append ? cursor : 0;
     if (!ids.size() || ids.size() > cap - start || (append && !cursor) ||
         out.size() != v)
