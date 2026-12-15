@@ -30,3 +30,23 @@ every output to batch one. The graph sweep times one Python runtime call,
 checking both branch configurations against synchronous output outside
 the timer. Discard three warmups, then use 11 bursts or 101 graph calls.
 Retry once above 5% wall-time CV. Save both attempts and report the last.
+
+## v5 emulated placement
+
+`make bench-emulation` uses 24 isolated linear layers for calibration.
+Fit only their median compute time per location (including queue waits)
+and median time per copied byte from actual paced transfers. Freeze those
+coefficients before running six held-out chains. Reject any held-out layer
+whose (M,K,N) matches a calibration shape. Use host and device endpoints,
+alternating layers starting on host, and the optimizer's mask. Time each
+unique mask once per trial and reuse observations for identical policies.
+
+Time native execution inclusive of data movement and queue waits. Exclude
+graph preparation, weight upload, Python conversion and correctness
+checks. Rotate the order across 21 trials after three warmups per mask.
+If any elapsed-time CV exceeds 5%, repeat the entire case once. Report
+the last round, retaining both in the trace. Check every output against
+PyTorch. MAPE is the arithmetic mean of 100 times absolute modeled minus
+measured latency divided by measured median latency, once per unique
+(case, mask) pair. Report per-policy MAPE separately. All device timings
+and placement comparisons describe CPU emulation.

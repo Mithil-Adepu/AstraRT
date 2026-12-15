@@ -50,3 +50,7 @@ bench-precision: build
 .PHONY: bench-serving
 bench-serving: build
 	python bench/serving.py
+
+.PHONY: bench-emulation
+bench-emulation: build
+	python bench/emulation.py
