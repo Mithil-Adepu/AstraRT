@@ -22,3 +22,9 @@ Resolve the example offset ambiguity by using absolute file offsets after
 the header. Little-endian header is <4sIIII with marker 0x01020304, dtype
 1 and weight count. Each record is <IQQI. Node descriptors live in core
 so backends need no graph dependency.
+
+## 2026-12-15 · M4
+The M3 executor allocates per activation. Keep a comparison path, plan
+inclusive lifetimes, verify with reverse liveness, then add prepacking,
+SSA fusion and an OpenMP sweep. Use existing zlib, pybind and OpenMP.
+Allow in-place writes only on exclusive non-view activation chains.

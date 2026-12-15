@@ -19,5 +19,6 @@ struct Plan {
   std::vector<int> order;    // execution order
 };
 
+Status check_plan(const Graph &, const Plan &, const ScratchReq &);
 Result<Plan> plan_memory(const Graph &, const PlanOpts &, const ScratchReq &);
 } // namespace astra
