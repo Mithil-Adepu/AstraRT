@@ -27,3 +27,24 @@ TEST(Ops, WideOutputAndPoison) {
       ASSERT_EQ(val, 14.f);
   }
 }
+TEST(Ops, Panels) {
+  for (size_t n : {1, 7, 63, 65, 127}) {
+    size_t m = n + 2, k = n + 4;
+    std::vector<float> a(m * k), b(k * n), ref(m * n), out(m * n + 1);
+    for (size_t i = 0; i < a.size(); ++i)
+      a[i] = (int(i % 13) - 6) * .09f;
+    for (size_t i = 0; i < b.size(); ++i)
+      b[i] = (int(i % 7) - 3) * .08f;
+    for (bool trans : {false, true}) {
+      Gemm g{a.data(), b.data(), ref.data(), m, n, k, trans, .7f};
+      gemm(g, 1);
+      g.c = out.data() + 1;
+      for (int v : {2, 3, 4}) {
+        std::fill(out.begin(), out.end(), NAN);
+        gemm(g, v);
+        for (size_t i = 0; i < ref.size(); i++)
+          ASSERT_NEAR(ref[i], out[i + 1], 1e-5 + 1e-4 * std::abs(ref[i]));
+      }
+    }
+  }
+}

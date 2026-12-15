@@ -12,7 +12,7 @@ int main(int argc, char **argv) {
       x = dist(rng);
     for (auto &x : b)
       x = dist(rng);
-    for (int v = 1; v <= 2; v++) {
+    for (int v = 1; v <= 4; v++) {
       if (argc > 1 && std::atoi(argv[1]) != v)
         continue;
       int count = n >= 1024 ? 3 : 11;

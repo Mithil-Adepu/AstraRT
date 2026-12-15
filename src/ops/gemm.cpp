@@ -1,6 +1,9 @@
 #include "astra/ops/gemm.h"
 namespace astra {
+void blocked(const Gemm &, bool);
 void gemm(const Gemm &g, int version) {
+  if (version == 3 || version == 4)
+    return blocked(g, version == 4);
   ASTRA_ASSERT(version == 1 || version == 2);
   for (size_t i = 0; i < g.m; i++) {
     if (version == 1) {
