@@ -22,3 +22,14 @@ TEST(Allocator, Accounting) {
   arena.reset();
   EXPECT_TRUE(arena.alloc(256));
 }
+#include "astra/memory/pool.h"
+TEST(Allocator, SplitCoalesce) {
+  FreeListPool pool(256);
+  auto p = pool.alloc(64), q = pool.alloc(128);
+  pool.free(p);
+  EXPECT_EQ(pool.external_frag(), .5);
+  pool.free(q);
+  EXPECT_EQ(pool.external_frag(), 0);
+  EXPECT_TRUE(pool.alloc(256));
+  EXPECT_FALSE(pool.alloc(1));
+}
