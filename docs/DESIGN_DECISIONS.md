@@ -13,3 +13,12 @@ OpenBLAS. Add bounded blocking, packed panels, a dispatched microkernel and
 a cache-driven sweep. R1 forbids reading partial sums back from C. Keep a
 private accumulator tile across K panels, which moves the ic loop outside pc.
 Report register and stack tile limits separately from heap scratch.
+
+## 2026-12-15 · M3
+Reviewed the core and reference kernels. Use FX, NumPy, pybind11,
+nlohmann_json and POSIX mmap. Build the exporter and wire checks first,
+then validate SSA and shapes, bind execution and compare MLP outputs.
+Resolve the example offset ambiguity by using absolute file offsets after
+the header. Little-endian header is <4sIIII with marker 0x01020304, dtype
+1 and weight count. Each record is <IQQI. Node descriptors live in core
+so backends need no graph dependency.
