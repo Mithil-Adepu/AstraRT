@@ -22,8 +22,9 @@ jobs:
       - run: cmake --preset release -DASTRA_PYTHON=ON -DBUILD_TESTING=OFF
       - run: cmake --build --preset release -j2 --target _astrart _astra_gpt
       - run: PYTHONPATH=python python bench/fixtures.py build/fixtures
-      - run: cmake --preset asan-ubsan && cmake --build --preset asan-ubsan -j2 --target test_noalloc
+      - run: cmake --preset asan-ubsan && cmake --build --preset asan-ubsan -j2 --target test_noalloc test_emulation
       - run: ASTRA_FIXTURES="$PWD/build/fixtures" build/asan-ubsan/test_noalloc
+      - run: ASTRA_FIXTURES="$PWD/build/fixtures" build/asan-ubsan/test_emulation
       - run: PYTHONPATH=python:build/release pytest tests/py
   tsan:
     runs-on: ubuntu-latest

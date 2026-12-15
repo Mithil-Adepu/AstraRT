@@ -1,4 +1,5 @@
 #include "astra/backend/cpu_backend.h"
+#include "astra/emulation/chain.h"
 #include "astra/graph/optimizer.h"
 #include "astra/ops/gemm.h"
 #include "astra/runtime/executor.h"
@@ -13,6 +14,46 @@ template <class T> T checked(Result<T> r) {
 }
 using Array = py::array_t<float, py::array::c_style>;
 PYBIND11_MODULE(_astrart, m) {
+  using emulation::Chain;
+  py::class_<Chain>(m, "EmulatedChain")
+      .def(py::init<const std::string &, double, int>(), py::arg("path"),
+           py::arg("gb_s"), py::arg("device_threads"))
+      .def_property_readonly("upload_bytes", &Chain::upload_bytes)
+      .def_property_readonly(
+          "shapes",
+          [](const Chain &c) {
+            auto &g = c.graph();
+            std::vector<std::array<int64_t, 3>> shapes;
+            for (auto &n : g.nodes) {
+              auto &x = g.tensors[n.in[0]].shape;
+              shapes.push_back({x[0], x[1], g.tensors[n.out[0]].shape[1]});
+            }
+            return shapes;
+          })
+      .def(
+          "run",
+          [](Chain &c, Array x, const std::string &mask) {
+            auto &g = c.graph();
+            auto &input = g.tensors[g.inputs[0]].shape;
+            if (x.ndim() != 2 || x.shape(0) != input[0] ||
+                x.shape(1) != input[1])
+              throw py::value_error("expected exported input shape");
+            auto &output = g.tensors[g.outputs[0]].shape;
+            Array y({output[0], output[1]});
+            auto status = c.run({x.data(), size_t(x.size())},
+                                {y.mutable_data(), size_t(y.size())}, mask);
+            if (!status.ok())
+              throw py::value_error(status.msg);
+            auto &s = c.metrics();
+            py::dict stats;
+            stats["elapsed_ns"] = s.elapsed_ns;
+            stats["transfer_ns"] = s.transfer_ns;
+            stats["bytes"] = s.payload;
+            stats["copies"] = s.copies;
+            stats["node_ns"] = s.node_ns;
+            return py::make_tuple(y, stats);
+          },
+          py::arg("x").noconvert(), py::arg("mask"));
   m.def("_gemm", [](Array a, Array b, int version, bool trans) {
     if (version < 1 || version > 6 || a.ndim() != 2 || b.ndim() != 2 ||
         !a.size() || !b.size() || a.shape(1) != b.shape(trans ? 1 : 0))
