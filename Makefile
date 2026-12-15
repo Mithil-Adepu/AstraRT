@@ -65,3 +65,9 @@ test-wheel: package
 .PHONY: references
 references: build
 	JOBS=$(JOBS) bash tools/build-references.sh
+
+.PHONY: bench-compare bench-all
+bench-compare: references
+	OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python bench/compare.py
+
+bench-all: bench bench-gpt bench-paged bench-precision bench-serving bench-emulation bench-compare

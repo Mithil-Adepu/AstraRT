@@ -50,3 +50,25 @@ PyTorch. MAPE is the arithmetic mean of 100 times absolute modeled minus
 measured latency divided by measured median latency, once per unique
 (case, mask) pair. Report per-policy MAPE separately. All device timings
 and placement comparisons describe CPU emulation.
+
+## Release comparisons
+
+Use `make bench-compare` after installing `requirements-bench.txt`. The
+comparison adapter builds Eigen and a pinned llama.cpp revision outside
+the wheel. Use an AVX2/FMA Linux host. Compare synchronous Python calls
+including result materialization. Allow each runtime its normal weight
+layout and setup optimizations. Keep loading and conversion outside timing.
+Use one compute thread, five warmups and 51 rotated trials per engine.
+Repeat a group once if any CV exceeds 5%. Save both rounds and report
+the last median, p95 and CV. Run targets sequentially on an idle host.
+
+For linear inference use exactly the same FP32 X and W with no bias,
+Y = X Wᵀ, and check against FP64 NumPy rounded to FP32. Use absolute
+tolerance 1e-5 and relative tolerance 1e-4. For GPT use the same seeded
+parameters, tied embeddings, positions, prompt and teacher-forced tokens
+with FP32 KV storage. Compare all 17 logit vectors to PyTorch and require
+matching argmax. GGML uses a different GELU approximation. Allow 5e-4
+absolute error for llama.cpp and retain the AstraRT tolerances. Report
+the maximum absolute differences. Prefill measures 32 IDs after reset.
+Decode measures 16 calls following an untimed fresh prefill. Neither
+phase includes tokenization or sampling.
