@@ -40,3 +40,30 @@ TEST(Plan, BoundsAndOverlap) {
   ASSERT_TRUE(alias.ok());
   EXPECT_EQ(alias.value().handle[1].offset, alias.value().handle[2].offset);
 }
+#include "astra/memory/waves.h"
+TEST(Plan, ReaderBeforeIndependentReusedWrite) {
+  Graph g{};
+  g.version = 1;
+  g.inputs = {0};
+  g.outputs = {2, 4};
+  for (int i = 0; i < 5; ++i)
+    g.tensors.push_back({i,
+                         "x",
+                         {16},
+                         DType::F32,
+                         i == 0  ? Kind::Input
+                         : i % 2 ? Kind::Activation
+                                 : Kind::Output});
+  g.nodes = {{0, Op::Relu, {0}, {1}, {}, {}},
+             {1, Op::Relu, {1}, {2}, {}, {}},
+             {2, Op::Relu, {0}, {3}, {}, {}},
+             {3, Op::Relu, {3}, {4}, {}, {}}};
+  ScratchReq req{{0, 0, 0, 0}};
+  auto p = plan_memory(g, {}, req).take();
+  ASSERT_EQ(p.handle[1].offset, p.handle[3].offset);
+  EXPECT_EQ(plan_waves(g, p), (Waves{{0}, {1}, {2}, {3}}));
+  p.activation_bytes = p.scratch_offset = p.arena_bytes = 128;
+  p.handle[3].offset = 64;
+  ASSERT_TRUE(check_plan(g, p, req).ok());
+  EXPECT_EQ(plan_waves(g, p), (Waves{{0, 2}, {1, 3}}));
+}
