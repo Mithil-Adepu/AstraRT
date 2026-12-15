@@ -1,0 +1,20 @@
+# Measurement protocol
+
+Use release-generic or release (GCC -O3 -DNDEBUG, no fast math). Record
+the revision, hw.json and CSV with each run. The cloud machine is shared,
+unpinned and CPU quota limited. A guest clock or nominal frequency cannot
+establish a host turbo frequency. Use the median of three post-warmup
+AVX2 FMA loops for measured peak (GFLOP/s) and single-thread STREAM-style
+copy and triad (decimal GB/s). Copy counts read and write, triad counts two
+reads and one write. No write-allocate adjustment.
+
+Discard at least one warmup. Report median, nearest-rank p95 and population
+CV in percent. Repeat noisy samples once above 5% CV, retain the second
+distribution and flag remaining noise. Small sample p95 may equal maximum.
+Keep setup and packing separate from steady-state inference. Fix seed and
+thread count. Prevent dead-store elimination by consuming output addresses.
+For square GEMM use 2n³ FLOPs, compulsory traffic 12n² bytes, ideal roof
+min(measured FMA, intensity × triad bandwidth). V2 is the fair baseline.
+Compare CPU outputs with torch at atol 1e-5 and rtol 1e-4. Include scratch
+consistently, separate alignment from live payload, and report RSS separately
+from application allocations.
