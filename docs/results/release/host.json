@@ -1,0 +1,57 @@
+{
+  "model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "cores": 3,
+  "threads": 3,
+  "quota": "200000 100000",
+  "os": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "compiler": "c++ (Debian 14.2.0-19) 14.2.0",
+  "governor": "unavailable",
+  "turbo_disabled": "unavailable",
+  "isa": {
+    "avx2": true,
+    "avx512f": true,
+    "fma": true,
+    "avx512_vnni": true,
+    "avx512_bf16": true
+  },
+  "L2": 2097152,
+  "line": 64,
+  "L1": 49152,
+  "L3": 272629760,
+  "median": {
+    "fma_1": 101.609,
+    "copy": 24.026,
+    "triad": 12.751
+  },
+  "samples": {
+    "fma_1": [
+      86.704,
+      103.609,
+      101.984,
+      101.234,
+      95.341,
+      102.941
+    ],
+    "copy": [
+      21.47,
+      24.026,
+      24.363
+    ],
+    "triad": [
+      12.263,
+      13.295,
+      12.751
+    ]
+  },
+  "packages": {
+    "numpy": "2.5.5",
+    "torch": "2.15.0+cpu",
+    "cmeel-eigen": "3.4.1",
+    "pybind11": "2.13.6",
+    "onnx": "1.23.2",
+    "onnxruntime": "1.32.0",
+    "gguf": "0.19.0"
+  },
+  "revision": "fdf538ae8dc9df2f95187109f65888a895388fee",
+  "llama.cpp": "a7a98e0fffed794396b3fbad4dcdbbc184963645"
+}

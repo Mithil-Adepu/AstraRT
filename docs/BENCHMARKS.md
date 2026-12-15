@@ -375,3 +375,84 @@ alternating and 13.90% for selected. When two policies chose the same
 route they shared one timing sample set. The planner minimizes modeled
 cost exactly within its assumptions. The mixed case shows why a measured
 comparison against fixed policies is still essential.
+
+## Release CPU comparisons
+
+Revision `fdf538a` · [Procedure](METHODOLOGY.md#release-comparisons) ·
+[Machine and versions](results/release/host.json) ·
+[Timings, variability and errors](results/release/timing.csv) ·
+[All trials](results/release/samples.json)
+
+Linux Xeon Platinum 8573C VM, three visible vCPUs, two CPUs of quota,
+one compute thread per engine. GCC 14.2 used `-O3 -DNDEBUG`. The Eigen
+adapter used AVX2 and FMA. The pinned llama.cpp b6500 build used its
+x86 AVX2 backend with OpenMP disabled. PyTorch 2.15.0+cpu and ONNX Runtime
+1.32.0 used their distributed CPU kernels. The host also exposes AVX-512.
+RAPL counters, turbo and frequency governor were unavailable. Five
+warmups preceded 51 rotated trials. Every group retried once for noise.
+Values below are **median / p95 in microseconds**, including Python calls.
+
+### FP32 linear projection
+
+All four engines use the same input of shape M×512 and the same 512×512
+weight matrix, with no bias. Every output matched a float64 NumPy
+reference rounded to float32. The largest absolute error was 2.87e-6
+or less. AstraRT used a prepacked exported graph, Eigen 3.4.1 used a
+row-major product, PyTorch used Linear and ONNX Runtime used Gemm.
+
+| Rows | AstraRT | PyTorch CPU | Eigen | ONNX Runtime |
+|---:|---:|---:|---:|---:|
+| 1 | 176.5 / 359.6 | 60.2 / 105.4 | 16.9 / 66.5 | 58.0 / 141.1 |
+| 32 | 220.4 / 444.4 | 184.3 / 353.9 | 225.5 / 365.9 | 124.5 / 235.3 |
+| 256 | 1598.9 / 2286.9 | 897.9 / 1730.2 | 1524.9 / 2297.3 | 769.5 / 1255.4 |
+
+Eigen had the lowest single-row median. ONNX Runtime led the larger
+shapes. At 256 rows AstraRT delivered 83.94 GFLOP/s and ONNX Runtime
+174.43 GFLOP/s. Final linear timing CV ranged from 16.9% to 144.9%.
+Small gaps such as the two 32-row AstraRT and Eigen medians are inconclusive.
+
+### FP32 GPT with cached decoding
+
+The seed-42 GPT has two layers, width 128, four heads, context 64 and
+256 byte IDs. The GGUF and AstraRT exports share parameters and tied
+output embeddings. The GGUF adds zero bias vectors for the GPT-2 loader.
+Both engines return the last-position logits. This measures the complete
+decoder with FP32 KV and identical token IDs, excluding sampling and
+tokenization. Prefill and decode are separate measurements.
+
+| Phase | AstraRT µs | llama.cpp µs | AstraRT tokens/s | llama.cpp tokens/s |
+|---|---:|---:|---:|---:|
+| Prefill 32 | 770.1 / 977.4 | 742.8 / 963.2 | 41,555 | 43,082 |
+| Decode 16 | 1116.6 / 1714.9 | 1231.6 / 1629.0 | 14,330 | 12,991 |
+
+All 17 top tokens matched PyTorch. Maximum absolute logit errors were
+6.09e-7 for AstraRT and 2.94e-4 for llama.cpp, rounded up. GGML's GPT-2
+graph uses approximate GELU. The synthetic checkpoint tests numerical
+parity only. Decode CV was 122.6% for AstraRT and 14.4% for llama.cpp.
+The lower AstraRT decode median came with a higher p95. These data do
+not establish a reliable advantage for either decoder.
+
+### What the roofline explains
+
+For an M×K by K×N FP32 product, a single read of X and W and one write of
+Y cost 4(MK + KN + MN) bytes for 2MKN operations. With K = N = 512 the
+logical intensities at 1, 32 and 256 rows are 0.50, 14.22 and 64 FLOP/byte.
+The measured AVX2 FMA reference of 101.61 GFLOP/s divided by the triad
+reference of 12.75 GB/s gives a crossover near 7.97 FLOP/byte.
+
+The single-row projection has little weight reuse. AstraRT takes its
+small-shape V2 path, which reads transposed weights with a long stride
+and ignores the packed copy. This helps explain why preparing a packed
+graph alone does little for this case. More rows amortize weight reads
+and select the SIMD kernel. Measured throughput climbed from 2.97 to
+76.13 to 83.94 GFLOP/s. The one MiB weight matrix can fit in this VM's
+reported two MiB L2. The triad estimate assumes streaming traffic and
+does not bound cache-resident product rates. Likewise the AVX2 probe
+is a reference for AstraRT and does not constrain wider library kernels.
+
+The same distinction matters across milestones. The larger v3 decoder
+benefited from fewer weight bytes but paid conversion costs in prefill.
+The v4 server increased reuse with multiple sequences. The v5 placement
+experiment showed how transfers and synchronization can consume compute
+savings. A next optimization worth testing is a dedicated row-major
+matrix-vector path for transposed single-row projections.
