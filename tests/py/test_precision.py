@@ -66,3 +66,19 @@ def test_default_and_rejection(tmp_path):
     assert load(path).stats()["projection_bytes"] == 2 * 12 * 64 * 64 * 4
     with pytest.raises(ValueError):
         load(path, precision="bad")
+
+
+def test_metrics_and_context_rollover(tmp_path):
+    from precision_eval import score, evaluate
+
+    logits = np.array([[10000.0, 10000.0], [-1e4, -1e4]])
+    metrics = score(logits, logits, [0, 1])
+    assert metrics["perplexity"] == pytest.approx(2)
+    assert metrics["max_abs"] == 0
+    path = tmp_path / "tiny"
+    export_gpt(GPT(context=4), path)
+    results = evaluate(path, list(range(10)))
+    assert all(
+        v["tokens"] == 9 and np.isfinite(v["perplexity"]) for v in results.values()
+    )
+    assert results["fp32"]["rmse"] == 0 and results["int8"]["rmse"] > 0
