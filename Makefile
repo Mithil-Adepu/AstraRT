@@ -54,3 +54,10 @@ bench-serving: build
 .PHONY: bench-emulation
 bench-emulation: build
 	python bench/emulation.py
+
+.PHONY: package test-wheel
+package:
+	CC=gcc CXX=g++ CMAKE_BUILD_PARALLEL_LEVEL=$(JOBS) python -m build
+
+test-wheel: package
+	bash tools/test-wheel.sh
