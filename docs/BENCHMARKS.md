@@ -99,3 +99,59 @@ claims. The transformer arena took 2457600 B (2.34375 MiB), including
 profile sampled 180 µs gathering the two attention operands, excluding
 internal kernel panel packing. ONNX Runtime was absent, so that comparison
 is NOT MEASURED.
+
+## v2A · Prefill and cached decode
+
+[Raw CSV](results/v2a/gpt.csv) · [Hardware probes](results/v2a/host.json) · [All retained samples](results/v2a) · [Runtime guide](V2A.md)
+
+Run `make bench-gpt` after the README setup. Revision `26796e3`, Linux
+x86-64, GCC 14.2 release (-O3 -DNDEBUG), one thread on a shared Xeon
+Platinum 8573C VM. Three exposed CPUs, two-CPU quota. Seed 42, FP32,
+vocabulary 256, context 64. Prefill times 32 IDs and one vocabulary
+projection. Decode measures 16 successive single-token calls after a
+fresh untimed prefill. Both include Python binding overhead and output
+creation. Loading, model export, tokenization, sampling and comparison
+with PyTorch are outside timing.
+
+| Width / layers / heads | Phase | Median ms per trial | p95 ms | CV | Tokens/s |
+|---|---|---:|---:|---:|---:|
+| 128 / 2 / 4 | Prefill | 0.713 | 0.821 | 5.81% | 44,901.76 |
+| 128 / 2 / 4 | Decode | 1.218 | 1.674 | 14.14% | 13,140.56 |
+| 896 / 8 / 14 | Prefill | 189.732 | 316.947 | 17.92% | 168.66 |
+| 896 / 8 / 14 | Decode | 431.087 | 459.058 | 5.55% | 37.12 |
+
+Three warmups and eleven timed trials per phase. All exceeded 5% population
+CV and were repeated once. The table reports the second distribution.
+Nearest-rank p95 equals the maximum here. Each model used the same input
+stream for torch and AstraRT. All 17 next-token logit vectors per model
+passed atol 1e-5 and rtol 1e-4 against full-prefix PyTorch. Maximum absolute
+errors were 6.09e-7 and 4.30e-6 respectively, rounded up.
+
+### Why decode slows down
+
+![Roofline for one sequence](results/v2a/roofline.png)
+
+The larger model streams 308281344 B (294 MiB) of projection matrices
+per decode step, exceeding 260 MiB of reported L3. Its persistent K/V
+allocation is 3670016 B (3.5 MiB) and workspace is 1835008 B (1.75 MiB).
+The smaller model uses 131072 B (0.125 MiB) and 262144 B (0.25 MiB)
+respectively. One attention head needs at most 32 temporary scores.
+
+The measured AVX2 FMA reference was 94.122 GFLOP/s and the triad probe
+12.679 GB/s. Their ridge point is 7.42 FLOP/B. At 0.50 FLOP/B, the
+large model's decode achieved 5.78 GFLOP/s against a bandwidth roof of
+6.34 GFLOP/s. This is consistent with memory-bound decode. Prefill reuses
+weights across positions, reaching 15.91 FLOP/B and 26.08 GFLOP/s.
+
+The model counts two operations per multiply-add in dense projections,
+the final vocabulary projection and both products per causal attention
+pair. Logical bytes include one FP32 read of projection weights per
+invocation and the active K/V payload. Prefill assumes reuse of its K/V
+rows. The model excludes normalization, nonlinearities, packing and
+temporary traffic. No DRAM performance counters were collected. Tiny
+weights can stay cached, so their logical bandwidth can exceed the triad
+probe. These results apply to this VM and workload.
+
+At this context length, projection reads dominate. Paging would address
+unused reserved KV space for mixed lengths. These data do not establish
+a latency benefit for paging.
