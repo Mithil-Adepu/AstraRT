@@ -1,12 +1,16 @@
+import sys
 import csv, json
 import matplotlib.pyplot as plt
 from pathlib import Path
 from collections import defaultdict
 
-hw = json.load(open("hw.json"))["median"]
+local = len(sys.argv) > 1
+base = Path(sys.argv[1]) if local else Path("docs/results")
+folder = base if local else base.parent
+hw = json.loads(((base if local else Path(".")) / "hw.json").read_text())["median"]
 peak = hw["fma_1"]
 data = defaultdict(dict)
-for r in csv.DictReader(open("docs/results/e1.csv")):
+for r in csv.DictReader(open(base / "e1.csv")):
     data[int(r["n"])][r["version"]] = float(r["gflops"])
 versions = list(data[8])
 x = [n / 6 for n in data]
@@ -19,11 +23,10 @@ plt.xlabel("Compulsory arithmetic intensity (FLOP/byte)")
 plt.ylabel("Single-thread GFLOP/s")
 plt.grid(alpha=0.2)
 plt.tight_layout()
-plt.savefig("docs/roofline.png", dpi=135)
+plt.savefig(folder / "roofline.png", dpi=135)
 print("\n## E1 · Square GEMM\n")
-print(
-    "Revision `30ffb53`, same VM and flags as M1. Values show GFLOP/s and percent of measured single-thread FMA. NumPy 2.5.5 uses OpenBLAS with one thread. [Timings](results/e1.csv) · [Tile sweep](results/tiles.csv)\n"
-)
+revision = (base / "revision").read_text().strip() if local else "30ffb53"
+print(f"Revision `{revision}`. Values show GFLOP/s and percent of single-thread FMA.\n")
 print("| n |", " | ".join(versions), "|")
 print("|---:" * (len(versions) + 1) + "|")
 for n, row in data.items():

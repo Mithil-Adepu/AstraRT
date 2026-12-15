@@ -1,7 +1,5 @@
 import csv, itertools, json, subprocess, sys
 
-hw = json.load(open("hw.json"))
-
 
 def run(v, n, *tile):
     command = ["build/release/gemm_bench", str(v), str(n), *map(str, tile)]
@@ -11,6 +9,7 @@ def run(v, n, *tile):
 
 
 if __name__ == "__main__":
+    hw = json.load(open(sys.argv[1] if len(sys.argv) > 1 else "hw.json"))
     if not hw["isa"]["avx2"]:
         sys.exit("AVX2 sweep requires AVX2")
     rows = []
