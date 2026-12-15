@@ -41,3 +41,19 @@ TEST(Runtime, Staging) {
   EXPECT_EQ(y[2], 4);
   EXPECT_EQ(e.value().io_copy_bytes, 16u);
 }
+#include "astra/runtime/queue.h"
+TEST(Runtime, QueueCompletionAndReuse) {
+  CommandQueue q(1, 64);
+  int output = 0;
+  auto fn = [](void *p, int value, ExecCtx &ctx) -> Status {
+    if (!ctx.queue || !ctx.scratch || ctx.scratch_bytes != 64)
+      return {Code::Internal, "missing context"};
+    *static_cast<int *>(p) = value;
+    return value == 0 ? Status{Code::BadFormat, "zero"} : Status{};
+  };
+  for (int i = 0; i < 100; ++i) {
+    auto done = q.submit(fn, &output, i);
+    ASSERT_EQ(done.wait().ok(), i != 0);
+    ASSERT_EQ(output, i);
+  }
+}
