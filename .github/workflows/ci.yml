@@ -11,3 +11,14 @@ jobs:
       - run: cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }} -j2
       - run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure
+  golden:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy pytest && pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: cmake --preset release -DASTRA_PYTHON=ON -DBUILD_TESTING=OFF
+      - run: cmake --build --preset release -j2 --target _astrart
+      - run: PYTHONPATH=python:build/release pytest tests/py

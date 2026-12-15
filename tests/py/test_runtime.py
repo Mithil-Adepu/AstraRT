@@ -1,0 +1,71 @@
+import torch, pytest, json, numpy as np
+from torch import nn
+from models.mlp import MLP
+from astrart_export import export
+from astrart import Runtime
+
+torch.set_num_threads(1)
+torch.manual_seed(42)
+
+
+class Add(nn.Module):
+    def forward(self, x, y):
+        return x + y
+
+
+@pytest.mark.parametrize(
+    "model,shapes",
+    [
+        (MLP(), [(8, 64)]),
+        (nn.Sequential(nn.Linear(7, 3, bias=False)), [(9, 7)]),
+        (nn.ReLU(), [(3, 4)]),
+        (Add(), [(2, 3, 4), (3, 4)]),
+    ],
+)
+def test_golden(model, shapes, tmp_path):
+    inputs = tuple(torch.randn(*s) for s in shapes)
+    export(model, inputs, tmp_path)
+    rt = Runtime.load(tmp_path)
+    for _ in range(3):
+        inputs = tuple(torch.randn(*s) for s in shapes)
+        np.testing.assert_allclose(
+            rt.run(*(x.numpy() for x in inputs)),
+            model(*inputs).detach().numpy(),
+            atol=1e-5,
+            rtol=1e-4,
+        )
+
+
+def test_corruption(tmp_path):
+    export(MLP(), torch.ones(8, 64), tmp_path)
+    path = tmp_path / "weights.bin"
+    original = path.read_bytes()
+    for offset in (0, 4, 8, 12, 16, 20, 24, 32, 40, len(original) - 1):
+        b = bytearray(original)
+        b[offset] ^= 1
+        path.write_bytes(b)
+        with pytest.raises(ValueError):
+            Runtime.load(tmp_path)
+    for data in (b"", original[:-1]):
+        path.write_bytes(data)
+        with pytest.raises(ValueError):
+            Runtime.load(tmp_path)
+    path.write_bytes(original)
+    graph = tmp_path / "graph.json"
+    raw = graph.read_text()
+    for corrupt in [
+        lambda g: g.update(version=3),
+        lambda g: g["nodes"][0]["attrs"].pop("alpha"),
+        lambda g: g["nodes"][0]["attrs"].update(beta=1.0),
+        lambda g: g["nodes"][0].update(op="Unknown"),
+        lambda g: g["nodes"][0].update(**{"in": [99, 1]}),
+        lambda g: g["nodes"].reverse(),
+        lambda g: g["tensors"][0].update(shape=[1, 0]),
+        lambda g: g["tensors"][0].update(shape=[8, 5]),
+        lambda g: g["tensors"][0].update(dtype="fp16"),
+    ]:
+        g = json.loads(raw)
+        corrupt(g)
+        graph.write_text(json.dumps(g))
+        with pytest.raises(ValueError):
+            Runtime.load(tmp_path)

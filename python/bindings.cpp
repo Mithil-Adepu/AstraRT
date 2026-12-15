@@ -1,0 +1,49 @@
+#include "astra/backend/cpu_backend.h"
+#include "astra/runtime/executor.h"
+#include <pybind11/numpy.h>
+#include <pybind11/stl.h>
+namespace py = pybind11;
+using namespace astra;
+template <class T> T checked(Result<T> r) {
+  if (!r.ok())
+    throw py::value_error(r.status().msg);
+  return r.take();
+}
+using Array = py::array_t<float, py::array::c_style>;
+PYBIND11_MODULE(_astrart, m) {
+  py::class_<Executor>(m, "Runtime")
+      .def_static(
+          "load",
+          [](std::string path, int threads) {
+            auto g = checked(load_graph(path + "/graph.json"));
+            auto w = checked(WeightStore::load(path + "/weights.bin", g));
+            return checked(Executor::create(std::move(g), std::move(w), {},
+                                            std::make_unique<CpuBackend>(),
+                                            {threads}));
+          },
+          py::arg("path"), py::arg("threads") = 1)
+      .def("run", [](Executor &e, std::vector<Array> xs) {
+        auto &g = e.graph();
+        if (xs.size() != g.inputs.size())
+          throw py::value_error("input count");
+        std::vector<TensorView> in;
+        std::vector<MutTensorView> out;
+        std::vector<Array> result;
+        for (size_t i = 0; i < xs.size(); i++) {
+          auto &t = g.tensors[g.inputs[i]];
+          if (!std::equal(t.shape.begin(), t.shape.end(), xs[i].shape(),
+                          xs[i].shape() + xs[i].ndim()))
+            throw py::value_error("shape mismatch");
+          in.push_back({t.id, xs[i].data(), t.shape, contiguous(t.shape)});
+        }
+        for (int id : g.outputs) {
+          auto &s = g.tensors[id].shape;
+          result.emplace_back(std::vector<py::ssize_t>(s.begin(), s.end()));
+          out.push_back({id, result.back().mutable_data(), s, contiguous(s)});
+        }
+        auto status = e.run(in, out);
+        if (!status.ok())
+          throw py::value_error(status.msg);
+        return result;
+      });
+}
