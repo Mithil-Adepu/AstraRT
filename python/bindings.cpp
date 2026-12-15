@@ -71,6 +71,7 @@ PYBIND11_MODULE(_astrart, m) {
     return c;
   });
   m.def("cpu_budget", &cpu_budget);
+  m.def("gemm_row_tile", [] { return avx2() ? 64 : 48; });
   py::class_<Executor>(m, "Runtime")
       .def_static(
           "load",
