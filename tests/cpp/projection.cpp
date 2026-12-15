@@ -41,3 +41,22 @@ TEST(Projection, ChannelScale) {
   EXPECT_EQ(y[0], 0);
   EXPECT_EQ(y[2], -258);
 }
+TEST(Projection, VectorAndRemainder) {
+  for (auto mode : {Precision::BF16, Precision::FP16, Precision::INT8}) {
+    constexpr int m = 7, k = 19, n = 27;
+    std::vector<float> w(k * n), x(m * k), out(m * n, NAN);
+    for (int i = 0; i < k * n; i++)
+      w[i] = std::sin(i * .23f);
+    for (int i = 0; i < m * k; i++)
+      x[i] = std::cos(i * .39f);
+    Projection p(w, k, n, mode);
+    p.apply(x.data(), out.data(), m, Act::Gelu);
+    for (int i = 0; i < m; i++)
+      for (int j = 0; j < n; j++) {
+        float sum = 0;
+        for (int t = 0; t < k; t++)
+          sum += x[i * k + t] * p.weight(t * n + j);
+        EXPECT_NEAR(out[i * n + j], gelu(sum, 0), 1e-5);
+      }
+  }
+}

@@ -2,7 +2,22 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#ifdef ASTRA_X86
+#include <cpuid.h>
+#endif
 namespace astra {
+bool projection_simd() {
+#ifdef ASTRA_X86
+  // The entire SIMD translation unit may use F16C, even for other modes.
+  static const bool f16c = []() {
+    unsigned a, b, c, d;
+    return __get_cpuid(1, &a, &b, &c, &d) && (c & bit_F16C);
+  }();
+  return avx2() && f16c;
+#else
+  return false;
+#endif
+}
 namespace {
 template <class To, class From> To bits(From value) {
   static_assert(sizeof(To) == sizeof(From));
@@ -100,15 +115,26 @@ void Projection::apply(const float *x, float *y, size_t rows, Act act) const {
     gemm(job, avx2() && std::min({rows, k_, n_}) >= 8 ? 5 : 2);
     return;
   }
-  for (size_t i = 0; i < rows; i++) {
-    auto out = y + i * n_;
-    std::fill_n(out, n_, 0.f);
-    for (size_t p = 0; p < k_; p++)
-      for (size_t j = 0; j < n_; j++)
-        out[j] += x[i * k_ + p] * weight(p * n_ + j);
-    if (act != Act::None)
+#ifdef ASTRA_X86
+  if (projection_simd())
+    vector_apply(x, y, rows);
+  else
+#endif
+  {
+    for (size_t i = 0; i < rows; i++) {
+      auto out = y + i * n_;
+      std::fill_n(out, n_, 0.f);
+      for (size_t p = 0; p < k_; p++)
+        for (size_t j = 0; j < n_; j++)
+          out[j] += x[i * k_ + p] * weight(p * n_ + j);
+    }
+  }
+  if (act != Act::None)
+    for (size_t i = 0; i < rows; i++) {
+      auto out = y + i * n_;
+
       for (size_t j = 0; j < n_; j++)
         out[j] = act == Act::Gelu ? gelu(out[j], 0) : std::max(out[j], 0.f);
-  }
+    }
 }
 } // namespace astra

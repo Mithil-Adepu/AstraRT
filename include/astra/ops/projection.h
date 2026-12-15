@@ -2,12 +2,14 @@
 #include "gemm.h"
 namespace astra {
 enum class Precision { FP32, FP16, BF16, INT8 };
+bool projection_simd();
 class Projection {
   size_t k_, n_;
   Precision mode_;
   std::vector<float> full_, scales_;
   std::vector<int8_t> codes_;
   std::vector<uint16_t> half_;
+  void vector_apply(const float *, float *, size_t) const;
 
 public:
   // Input-major [K,N]. Takes ownership of the source buffer at load time.
