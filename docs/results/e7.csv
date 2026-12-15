@@ -1,0 +1,5 @@
+model,engine,median_us,p95_us,cv,attempts,rss_KiB,arena_bytes,scratch_bytes,weight_pack_us,attention_pack_us
+mlp,torch,10.894,15.463,190.09,2,248696,,,,
+mlp,astra,4.293,36.014,215.39,2,284216,4096,0,17.916,0.0
+transformer,torch,5319.196,7081.756,15.69,2,269160,,,,
+transformer,astra,9300.201,13104.766,12.91,2,310744,2457600,98304,1166.24,179.872

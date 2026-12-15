@@ -74,3 +74,28 @@ At 512, one, two and three threads achieved 72.74, 130.24 and 119.19
 GFLOP/s. Speedups were 1, 1.79 and 1.64, efficiencies 100%, 90% and 55%.
 Three threads exceeded the guest quota and had 126% CV. At 64 there was
 only one row block and additional threads lost. Use one thread by default.
+
+## E7 · One-thread CPU inference
+
+Revision `a30ee51`, Python 3.12, torch 2.15.0+cpu, NumPy 2.5.5, same VM
+and compiler. Each pair uses the same seeded model and input. Five warmups,
+51 timed trials in inference mode, one retry above 5% CV. AstraRT uses
+fusion and prepacked weights. Timing includes Python dispatch and output
+creation. RSS is process high-water memory including imports, model creation
+and, for AstraRT, export and validation. It cannot isolate runtime memory.
+
+| Model | Engine | Median µs | p95 µs | CV % | Peak RSS KiB |
+|---|---|---:|---:|---:|---:|
+| MLP 8×64 | Torch | 10.894 | 15.463 | 190.09 | 248696 |
+| MLP 8×64 | AstraRT | 4.293 | 36.014 | 215.39 | 284216 |
+| Transformer 2×128×256 | Torch | 5319.196 | 7081.756 | 15.69 | 269160 |
+| Transformer 2×128×256 | AstraRT | 9300.201 | 13104.766 | 12.91 | 310744 |
+
+[First run](results/e7_first.csv) · [Repeat shown above](results/e7.csv).
+Both runs had lower MLP median and higher transformer median for AstraRT.
+MLP tails varied enough to reverse the p95 ranking. Avoid general speedup
+claims. The transformer arena took 2457600 B (2.34375 MiB), including
+98304 B (0.09375 MiB) scratch. Weight packing took 1166 µs once. A separate
+profile sampled 180 µs gathering the two attention operands, excluding
+internal kernel panel packing. ONNX Runtime was absent, so that comparison
+is NOT MEASURED.
