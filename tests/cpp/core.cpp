@@ -23,3 +23,18 @@ TEST(Core, Shape) {
   EXPECT_FALSE(is_contiguous({2, 3}, {1, 2}));
   EXPECT_EQ(contiguous({2, 3}), Shape({3, 1}));
 }
+TEST(Core, ConstViewAndBounds) {
+  const std::vector<int> data = {4, 5};
+  Span<const int> a(data);
+  std::array<int, 2> values = {1, 2};
+  Span<int> b(values);
+  b[1] = a[0];
+  EXPECT_EQ(values[1], 4);
+  EXPECT_FALSE(bytes({}).ok());
+  EXPECT_FALSE(numel({-1, 3}).ok());
+  float item = 1;
+  TensorView view{0, &item, {1}, {1}};
+  static_assert(std::is_same_v<decltype(view.as<float>()), const float *>);
+  EXPECT_EQ(*view.as<float>(), 1.f);
+  EXPECT_TRUE(is_contiguous({2, 1, 4}, {4, 99, 1}));
+}

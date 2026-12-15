@@ -1,4 +1,5 @@
 #include "astra/ops/ops.h"
+#include <cmath>
 #include <gtest/gtest.h>
 using namespace astra;
 TEST(Ops, Reference) {
@@ -16,4 +17,13 @@ TEST(Ops, Reference) {
   relu(c, c, 4);
   EXPECT_EQ(c[0], 0);
   EXPECT_EQ(c[3], 24);
+}
+TEST(Ops, WideOutputAndPoison) {
+  std::vector<float> a(14, 1), b(7 * 2051, 2), c(2 * 2051);
+  for (int v : {1, 2}) {
+    std::fill(c.begin(), c.end(), NAN);
+    gemm({a.data(), b.data(), c.data(), 2, 2051, 7}, v);
+    for (float val : c)
+      ASSERT_EQ(val, 14.f);
+  }
 }
