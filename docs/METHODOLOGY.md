@@ -18,3 +18,15 @@ min(measured FMA, intensity × triad bandwidth). V2 is the fair baseline.
 Compare CPU outputs with torch at atol 1e-5 and rtol 1e-4. Include scratch
 consistently, separate alignment from live payload, and report RSS separately
 from application allocations.
+
+## v4 serving and graph concurrency
+
+Run `make bench-serving` on an otherwise idle machine. The serving sweep
+submits 32 requests in a burst and drains all tickets before the next
+burst. Measure wall time through result retrieval, and separately record
+each request from native enqueue through generation and KV release. Report
+tokens divided by median burst time and pooled request p50/p95. Compare
+every output to batch one. The graph sweep times one Python runtime call,
+checking both branch configurations against synchronous output outside
+the timer. Discard three warmups, then use 11 bursts or 101 graph calls.
+Retry once above 5% wall-time CV. Save both attempts and report the last.

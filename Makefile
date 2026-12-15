@@ -46,3 +46,7 @@ bench-paged: build
 .PHONY: bench-precision
 bench-precision: build
 	python bench/precision.py
+
+.PHONY: bench-serving
+bench-serving: build
+	python bench/serving.py
