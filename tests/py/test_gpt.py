@@ -14,3 +14,56 @@ def test_fx_causal(tmp_path):
     with np.load(tmp_path / "gpt.npz", allow_pickle=False) as weights:
         assert weights["blocks.0.qkv.weight"].shape == (64, 192)
         assert weights["config"].tolist() == [2, 128, 64, 4, 2, 256]
+
+
+import pytest
+from astrart_gpt import load
+
+
+@torch.inference_mode()
+def test_prefix_equivalence(tmp_path):
+    torch.set_num_threads(1)
+    torch.manual_seed(42)
+    model = GPT(context=67, width=48, heads=4, layers=3).eval()
+    path = tmp_path / "gpt.npz"
+    export_gpt(model, path)
+    ids = torch.randint(0, 256, (67,))
+    engine = load(path, [8, 16, 32, 64, 67])
+    exact = load(path, list(range(1, 68)))
+    initial = engine.stats()
+    assert initial["plans"] == 10
+    for length in (1, 7, 9, 31, 33, 65):
+        prefix = ids[:length].tolist()
+        expected = exact.prefill(prefix)
+        for pad in (0, 255):
+            np.testing.assert_allclose(
+                engine.prefill(prefix, pad), expected, atol=1e-5, rtol=1e-4
+            )
+            np.testing.assert_allclose(
+                engine.decode(int(ids[length])),
+                exact.prefill(ids[: length + 1].tolist()),
+                atol=1e-5,
+                rtol=1e-4,
+            )
+    result = engine.prefill(ids[:5].tolist(), 255)
+    for n in range(5, 68):
+        expected = model(ids[:n], torch.arange(n))[-1].numpy()
+        np.testing.assert_allclose(result, expected, atol=1e-5, rtol=1e-4)
+        assert engine.stats()["position"] == n
+        if n < 67:
+            result = engine.decode(int(ids[n]))
+    with pytest.raises(ValueError):
+        engine.decode(0)
+    engine.reset()
+    assert engine.stats() == initial
+    with pytest.raises(ValueError):
+        engine.prefill([])
+    with pytest.raises(ValueError):
+        engine.prefill([256])
+
+
+def test_bad_checkpoint(tmp_path):
+    path = tmp_path / "bad.npz"
+    np.savez(path, config=[2, 8, 4, 2, 1, 8], wrong=np.zeros(3))
+    with pytest.raises(ValueError):
+        load(path)
