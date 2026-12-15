@@ -1,5 +1,6 @@
 #include "astra/backend/cpu_backend.h"
 #include "astra/graph/optimizer.h"
+#include "astra/ops/gemm.h"
 #include "astra/runtime/executor.h"
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
@@ -12,6 +13,22 @@ template <class T> T checked(Result<T> r) {
 }
 using Array = py::array_t<float, py::array::c_style>;
 PYBIND11_MODULE(_astrart, m) {
+  m.def("_gemm", [](Array a, Array b, int version, bool trans) {
+    if (version < 1 || version > 6 || a.ndim() != 2 || b.ndim() != 2 ||
+        !a.size() || !b.size() || a.shape(1) != b.shape(trans ? 1 : 0))
+      throw py::value_error("invalid GEMM");
+    Array c({a.shape(0), b.shape(trans ? 0 : 1)});
+    Gemm g{a.data(),
+           b.data(),
+           c.mutable_data(),
+           size_t(a.shape(0)),
+           size_t(c.shape(1)),
+           size_t(a.shape(1)),
+           trans};
+    g.threads = 2;
+    gemm(g, version);
+    return c;
+  });
   py::class_<Executor>(m, "Runtime")
       .def_static(
           "load",
