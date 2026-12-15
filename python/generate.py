@@ -8,6 +8,9 @@ from astrart_gpt import byte_tokenizer, generate, load
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("prompt")
+    parser.add_argument(
+        "--precision", choices=["fp32", "fp16", "bf16", "int8"], default="fp32"
+    )
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--tokens", type=int, default=16)
     parser.add_argument("--temperature", type=float, default=0.0)
@@ -30,7 +33,7 @@ def main():
         export_gpt(GPT().eval(), path)
         print("Using random demo weights. Output tests the runtime only.")
     try:
-        engine = load(path)
+        engine = load(path, precision=args.precision)
         if engine.vocab != tokenizer.get_vocab_size():
             parser.error("the built-in byte tokenizer requires a 256-token checkpoint")
         new = generate(

@@ -1,20 +1,20 @@
 """Torch-free GPT inference with contiguous or paged KV storage."""
 
 import numpy as np
-from _astra_gpt import Decoder, PagedDecoder
+from _astra_gpt import Decoder, PagedDecoder, projection_simd
 
 
-def load(path, buckets=None):
-    return _load(path, buckets, Decoder.load)
+def load(path, buckets=None, *, precision="fp32"):
+    return _load(path, buckets, Decoder.load, precision)
 
 
-def load_paged(path, *, blocks, block_tokens=16, buckets=None):
+def load_paged(path, *, blocks, block_tokens=16, buckets=None, precision="fp32"):
     """One fixed pool for independently advancing sequences."""
     if any(
         not isinstance(x, (int, np.integer)) or x < 1 for x in (blocks, block_tokens)
     ):
         raise ValueError("positive integer block count and size required")
-    return _load(path, buckets, PagedDecoder.load, block_tokens, blocks)
+    return _load(path, buckets, PagedDecoder.load, block_tokens, blocks, precision)
 
 
 def _load(path, buckets, loader, *options):

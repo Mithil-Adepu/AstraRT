@@ -5,9 +5,22 @@ namespace py = pybind11;
 using namespace astra;
 using namespace astra::gpt;
 
+static Precision parse_precision(const std::string &name) {
+  if (name == "fp32")
+    return Precision::FP32;
+  if (name == "fp16")
+    return Precision::FP16;
+  if (name == "bf16")
+    return Precision::BF16;
+  if (name == "int8")
+    return Precision::INT8;
+  throw py::value_error("expected fp32, fp16, bf16 or int8");
+}
 static std::pair<Config, Weights> checkpoint(std::array<size_t, 6> config,
-                                             py::object archive) {
+                                             py::object archive,
+                                             const std::string &mode) {
   auto [version, t, d, h, l, v] = config;
+  auto precision = parse_precision(mode);
   if (version != 2)
     throw py::value_error("unsupported GPT checkpoint");
   Weights w;
@@ -26,7 +39,7 @@ static std::pair<Config, Weights> checkpoint(std::array<size_t, 6> config,
     auto data = static_cast<const float *>(a.data());
     w.emplace(key, Parameter{shape, {data, data + a.size()}});
   }
-  return {Config{t, d, h, l, v}, std::move(w)};
+  return {Config{t, d, h, l, v, precision}, std::move(w)};
 }
 static void check(const Status &s) {
   if (s.ok())
@@ -38,19 +51,21 @@ static void check(const Status &s) {
   throw py::value_error(s.msg);
 }
 static Decoder load(std::array<size_t, 6> config, py::object archive,
-                    std::vector<size_t> buckets) {
-  auto [cfg, w] = checkpoint(config, archive);
+                    std::vector<size_t> buckets, const std::string &mode) {
+  auto [cfg, w] = checkpoint(config, archive, mode);
   auto dec = Decoder::create(cfg, std::move(w), std::move(buckets));
   if (!dec.ok())
     throw py::value_error(dec.status().msg);
   return dec.take();
 }
 PYBIND11_MODULE(_astra_gpt, m) {
+  m.def("projection_simd", &projection_simd);
   py::class_<PagedDecoder>(m, "PagedDecoder")
       .def_static("load",
                   [](std::array<size_t, 6> config, py::object archive,
-                     std::vector<size_t> buckets, size_t span, size_t count) {
-                    auto [cfg, w] = checkpoint(config, archive);
+                     std::vector<size_t> buckets, size_t span, size_t count,
+                     const std::string &mode) {
+                    auto [cfg, w] = checkpoint(config, archive, mode);
                     auto d = PagedDecoder::create(
                         cfg, std::move(w), std::move(buckets), span, count);
                     check(d.status());
@@ -84,6 +99,7 @@ PYBIND11_MODULE(_astra_gpt, m) {
         r["tokens"] = p.tokens;
         r["tail_tokens"] = p.tail_tokens;
         r["kv_bytes"] = s.kv_bytes;
+        r["projection_bytes"] = s.projection_bytes;
         r["workspace_bytes"] = s.workspace_bytes;
         return r;
       });
@@ -100,6 +116,7 @@ PYBIND11_MODULE(_astra_gpt, m) {
              r["bucket"] = s.bucket;
              r["plans"] = s.plans;
              r["kv_bytes"] = s.kv_bytes;
+             r["projection_bytes"] = s.projection_bytes;
              r["workspace_bytes"] = s.workspace_bytes;
              return r;
            })
