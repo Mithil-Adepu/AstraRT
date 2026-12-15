@@ -16,6 +16,25 @@ flowchart LR
   E --> F[Outputs and optional trace]
 ```
 
+## Install AstraRT 1.0.0
+
+[GitHub release](https://github.com/Mithil-Adepu/AstraRT/releases/tag/v1.0.0) · [API and compatibility](docs/RELEASE.md) · [External CPU comparisons](docs/BENCHMARKS.md#release-cpu-comparisons)
+
+For CPython 3.12 on compatible x86-64 Linux systems, install the wheel
+in a virtual environment with OpenMP, zlib and the C++ runtime available.
+
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install https://github.com/Mithil-Adepu/AstraRT/releases/download/v1.0.0/astrart-1.0.0-cp312-cp312-linux_x86_64.whl
+astrart-generate --help
+```
+
+For a local source build use `python -m pip install .` from the checkout.
+Inference accepts exported graphs and GPT checkpoints without PyTorch.
+The exporter and random-weight demo require PyTorch. No trained weights
+are included.
+
 ## Run the demo
 
 Use Linux x86-64 with GCC, OpenMP, Python development headers, zlib
@@ -28,7 +47,7 @@ git clone https://github.com/Mithil-Adepu/AstraRT.git
 cd AstraRT
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -r requirements.txt cmake ninja
+python -m pip install -r requirements.txt cmake ninja build
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 make test
 export PYTHONPATH="$PWD/python:$PWD/build/release"
@@ -107,7 +126,11 @@ See the [v5 guide](docs/V5.md) and [measured results](docs/BENCHMARKS.md#v5-emul
 
 ```sh
 make sanitize
+make test-wheel
 make bench
+python -m pip install -r requirements-bench.txt
+make bench-compare  # includes the pinned llama.cpp CPU build
+# make bench-all    # runs all milestone suites and the release comparison
 make baseline  # optional long V1/V2 sweep through 2048
 cmake --preset tsan && cmake --build --preset tsan -j2
 OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=1 ASTRA_FIXTURES="$PWD/build/fixtures" ctest --test-dir build/tsan --output-on-failure
@@ -140,7 +163,7 @@ Training, dynamic sequence lengths, GPU execution and general PyTorch model
 coverage are outside v1. CPU tuning reflects a shared VM with a two-CPU
 quota. Extra threads and packing can slow small inputs.
 
-## Delivery plan
+## Milestones
 
 | Version | Work in order | Acceptance evidence |
 |---|---|---|
@@ -154,5 +177,4 @@ quota. Extra threads and packing can slow small inputs.
 | v3 | Mixed precision → quantization → error analysis | [Logit error and measured decode cost](docs/BENCHMARKS.md#v3-projection-precision) |
 | v4 | Scheduling → batching → concurrency tests | [Tail latency and race checks](docs/V4.md#reproduce-the-checks) |
 | v5 | Emulation → calibration → placement experiments | [Held-out prediction error and emulated timings](docs/BENCHMARKS.md#v5-emulated-placement) |
-
-Later versions require review of the preceding version's results and bottleneck.
+| Release 1.0.0 | Package → compare → regression CI → verify | [Release guide](docs/RELEASE.md) |
