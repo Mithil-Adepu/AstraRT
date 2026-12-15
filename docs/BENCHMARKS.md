@@ -315,3 +315,63 @@ The median difference is small compared with variability and p95 rose.
 This study shows no clear advantage for two workers. Queue synchronization
 and a serial join limit the possible savings. Keep synchronous execution
 as the default.
+
+## v5 emulated placement
+
+Run `make bench-emulation` at revision `1abf7cd`. See the
+[guide](V5.md), [method](METHODOLOGY.md#v5-emulated-placement),
+[host](results/v5/host.json), [calibration](results/v5/calibration.csv),
+[model](results/v5/model.json), [placement CSV](results/v5/placements.csv),
+[MAPE](results/v5/mape_pct.json) and [raw trials](results/v5/trials.jsonl).
+
+This study compares CPU execution policies on a Linux Xeon Platinum 8573C
+VM with three visible CPUs and two CPUs of quota. GCC 14.2 used
+`-O3 -DNDEBUG`, AVX2 and FMA. Host (H) uses one inline thread. Device (D)
+is a CPU emulation with two compute threads, a private queue and separate
+allocations. A real copy is paced to at most 4 decimal GB/s. The fitted
+transfer cost was 0.25015 ns/byte. Results include the different thread
+counts and shared physical caches. They provide no evidence of real
+accelerator performance.
+
+### Measured emulated latency
+
+Median native microseconds for each route, with p95 and CV for the
+selected route. Alternating begins on H. The final column is the modeled
+median for the selection. All other latency columns are measured.
+
+| Chain | Host | Device | Alternating | Choice | Selected | p95 | CV | Modeled |
+|---|---:|---:|---:|---|---:|---:|---:|---:|
+| Small | 13.1 | 160.5 | 105.1 | HHH | 13.1 | 15.7 | 10.1% | 12.9 |
+| Narrow | 98.2 | 266.3 | 214.6 | HHH | 98.2 | 136.1 | 21.4% | 105.9 |
+| Wide | 3494.9 | 2286.7 | 3079.9 | DDD | 2286.7 | 4161.1 | 29.4% | 2539.4 |
+| Bottleneck | 361.3 | 772.1 | 523.1 | HHH | 361.3 | 520.3 | 25.7% | 323.1 |
+| Mixed | 3399.1 | 4842.2 | 4081.1 | HHDDDHH | 4842.7 | 7002.5 | 40.9% | 2326.1 |
+| Deep | 8557.5 | 5818.9 | 7957.9 | DDDDDD | 5818.9 | 10021.1 | 30.2% | 5770.9 |
+
+![Measured emulated times compared with predictions and all-host execution](results/v5/placement.png)
+
+The planner selected the best measured fixed policy on five of six
+chains. The all-host to selected latency ratios were 1.53× on wide and
+1.47× on deep. On mixed, the model moved the three central operations
+to D. It underestimated that route by 52%, and measured latency was
+42% higher than all-host. The model assumes fixed throughput per unit
+of work, with no cache-state or contention term. Both routes that used
+D for the wide center of mixed throughout were slower than forecast.
+The traces do not establish a unique cause. Every case triggered the
+retry rule and remained noisy. Automatic placement stays experimental.
+
+### Held-out prediction error
+
+A split check rejected an initial overlapping shape. The final wide
+network uses hidden width 704. Calibration restarted from scratch before
+evaluation. The final split has 24 single-layer calibration shapes and
+six held-out chains, with no matching (M,K,N) triple across sets. Each
+uses linear layers with biases. The CSV records batch rows and ordered
+widths. Every warmup and timed result passed the PyTorch comparison.
+
+Mean absolute percentage error was **17.07% across 19 distinct chain and
+route pairs**. By policy it was 10.10% for H, 13.94% for D, 21.37% for
+alternating and 13.90% for selected. When two policies chose the same
+route they shared one timing sample set. The planner minimizes modeled
+cost exactly within its assumptions. The mixed case shows why a measured
+comparison against fixed policies is still essential.
