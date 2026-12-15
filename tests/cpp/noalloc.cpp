@@ -110,3 +110,18 @@ TEST(Runtime, ExportedNetworks) {
         ASSERT_NEAR(y[i], expected[i], 1e-5 + 1e-4 * std::abs(expected[i]));
     }
 }
+#include "gpt_fixture.h"
+TEST(GPT, NoNewAcrossBucketBoundary) {
+  auto engine =
+      gpt::Decoder::create({5, 4, 2, 1, 8}, gpt::fixture_weights(), {2, 5});
+  ASSERT_TRUE(engine.ok());
+  float logits[8];
+  int ids[] = {1, 2};
+  allocations = 0;
+  armed = true;
+  auto prompt = engine.value().prefill(ids, logits);
+  auto next = engine.value().decode(4, logits);
+  armed = false;
+  ASSERT_TRUE(prompt.ok() && next.ok());
+  EXPECT_EQ(allocations, 0);
+}

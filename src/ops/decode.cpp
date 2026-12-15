@@ -28,15 +28,18 @@ void add_norm(float *x, const float *delta, const float *gamma,
   }
 }
 void online_attention(const float *q, const float *k, const float *v,
-                      float *out, size_t valid, size_t width, size_t heads) {
+                      float *out, size_t valid, size_t width, size_t heads,
+                      Span<const size_t> tiles) {
   ASTRA_ASSERT(valid && heads && width && width % heads == 0);
-  constexpr size_t tile = 32;
+  constexpr size_t tile = attention_tile;
   const size_t d = width / heads;
   const float scale = 1 / std::sqrt(float(d));
   std::fill_n(out, width, 0.f);
   for (size_t h = 0; h < width; h += d) {
     float high = -std::numeric_limits<float>::infinity(), sum = 0;
-    for (size_t base = 0; base < valid; base += tile) {
+    for (size_t base : tiles) {
+      if (base >= valid)
+        break;
       const size_t n = std::min(tile, valid - base);
       float scores[tile], next = high;
       for (size_t i = 0; i < n; i++) {

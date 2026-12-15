@@ -32,9 +32,14 @@ struct Step {
 };
 struct Schedule {
   size_t limit, rows;
+  // Each bucket fixes the KV iteration space. The valid prefix masks
+  // a partial last tile and skips fully padded tiles without reading them.
+  std::vector<size_t> tiles;
   std::vector<Step> steps;
   Schedule(size_t bucket, size_t depth, bool append)
       : limit(bucket), rows(append ? 1 : bucket) {
+    for (size_t offset = 0; offset < limit; offset += attention_tile)
+      tiles.push_back(offset);
     steps.push_back({append ? Stage::Append : Stage::Prompt, 0});
     for (size_t l = 0; l < depth; l++) {
       for (auto op : {Stage::QKV, Stage::Attention, Stage::Project,
@@ -145,7 +150,8 @@ struct Decoder::State {
           auto q = wide + 3 * r * d;
           std::copy_n(q + d, d, k + pos * d);
           std::copy_n(q + 2 * d, d, values + pos * d);
-          online_attention(q, k, values, ctx + r * d, pos + 1, d, heads);
+          online_attention(q, k, values, ctx + r * d, pos + 1, d, heads,
+                           plan.tiles);
         }
         break;
       }

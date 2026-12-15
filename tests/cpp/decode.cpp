@@ -23,7 +23,8 @@ TEST(Decode, OnlineRescalingAndPadding) {
   v[66] = v[67] = NAN;
   for (int i = 0; i < 32; i++)
     v[2 * i + 1] = 2;
-  online_attention(q, k, v, out, 33, 2, 2);
+  size_t tiles[] = {0, 32, 64};
+  online_attention(q, k, v, out, 33, 2, 2, tiles);
   EXPECT_FLOAT_EQ(out[0], 4);
   EXPECT_FLOAT_EQ(out[1], 2);
 }

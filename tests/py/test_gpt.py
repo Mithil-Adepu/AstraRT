@@ -1,3 +1,6 @@
+from astrart_gpt import byte_tokenizer, generate, sample
+from astrart_gpt import load
+import pytest
 import numpy as np
 import torch
 from models.gpt import GPT
@@ -14,10 +17,6 @@ def test_fx_causal(tmp_path):
     with np.load(tmp_path / "gpt.npz", allow_pickle=False) as weights:
         assert weights["blocks.0.qkv.weight"].shape == (64, 192)
         assert weights["config"].tolist() == [2, 128, 64, 4, 2, 256]
-
-
-import pytest
-from astrart_gpt import load
 
 
 @torch.inference_mode()
@@ -67,9 +66,6 @@ def test_bad_checkpoint(tmp_path):
     np.savez(path, config=[2, 8, 4, 2, 1, 8], wrong=np.zeros(3))
     with pytest.raises(ValueError):
         load(path)
-
-
-from astrart_gpt import byte_tokenizer, generate, sample
 
 
 def test_sampling():
