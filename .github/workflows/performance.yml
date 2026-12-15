@@ -1,0 +1,37 @@
+name: performance
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  paired-gemm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build baseline and candidate on the same runner
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$BASE" =~ ^0+$ ]]; then BASE=$(git rev-parse HEAD^); fi
+          mkdir -p build/base build/perf
+          git archive "$BASE" | tar -x -C build/base
+          printf '%s\n' "$BASE" "$(git rev-parse HEAD)" >build/perf/revisions
+          lscpu >build/perf/cpu.txt
+          for tree in build/base .; do
+            (cd "$tree" && cmake --preset release -DBUILD_TESTING=OFF &&
+             cmake --build --preset release --target gemm_bench -j2)
+          done
+      - name: Check median latency against the baseline
+        run: |
+          python3 bench/regression.py build/base/build/release/gemm_bench \
+            build/release/gemm_bench build/perf/comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired-gemm
+          path: build/perf
