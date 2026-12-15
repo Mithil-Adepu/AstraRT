@@ -49,3 +49,37 @@ jobs:
         with:
           name: astrart-distributions
           path: dist/
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [cpp, golden, tsan, wheel]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: astrart-distributions
+          path: dist
+      - name: Publish the tested distributions for the matching version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${tag#v}"
+          wheel="astrart-$version-cp312-cp312-linux_x86_64.whl"
+          source="astrart-$version.tar.gz"
+          sha256sum "$wheel" "$source" >SHA256SUMS
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/docs"
+          cat >"$RUNNER_TEMP/notes.md" <<NOTES
+          AstraRT $version includes the C++17 CPU runtime, Python graph and GPT interfaces, optional PyTorch exporter, and generation and scoring tools.
+
+          The wheel targets CPython 3.12 on modern glibc Linux x86-64 with libgomp, libstdc++ and zlib. Use the source distribution for other environments. The demo uses random weights. No trained model is bundled.
+
+          [Installation and API compatibility]($url/RELEASE.md) · [CPU benchmarks and roofline findings]($url/BENCHMARKS.md#release-cpu-comparisons) · [Verification]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
+          NOTES
+          gh release create "$tag" "$wheel" "$source" SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "AstraRT $version" \
+            --notes-file "$RUNNER_TEMP/notes.md"
