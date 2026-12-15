@@ -205,3 +205,59 @@ checkpoint loading, construction, validation and sampling. Three warmups
 preceded 21 trials. All configurations exceeded 5% population CV and were
 retried once. The table uses the second run and nearest-rank p95.
 The timing differences are workload-specific and noisy.
+
+## v3 projection precision
+
+Run `make bench-precision` at revision `8949c97`. See the [format guide](V3.md),
+[host and calibration](results/v3/host.json), [timings](results/v3/timing.csv),
+[trial samples](results/v3/samples.json) and [errors](results/v3/accuracy.csv).
+
+On one Xeon Platinum 8573C VM thread, the 8-layer, width-896 GPT with 14
+heads decoded fastest with INT8. FP32 processed prompts fastest. Median
+rates cover 32 prompt tokens or 16 subsequent teacher-forced decode steps
+through the bindings. Decode excludes prefill. Both exclude loading and
+tokenization. Each measurement used three warmups and 11 trials with one
+retry for a coefficient of variation above 5%.
+
+| Mode | Projection MiB | Prefill tokens/s | Decode tokens/s | Decode speedup | FP32 / mode logical decode bytes | Decode CV |
+|---|---:|---:|---:|---:|---:|---:|
+| FP32 | 294 | 189.78 | 37.33 | 1.00× | 1.00× | 4.3% |
+| FP16 | 147 | 136.60 | 88.93 | 2.38× | 1.98× | 14.1% |
+| BF16 | 147 | 137.06 | 77.36 | 2.07× | 1.98× | 47.3% |
+| INT8 | 73.75 | 143.68 | 115.11 | 3.08× | 3.87× | 10.5% |
+
+All three compressed decode runs remained noisy after retry. BF16's worst
+16-step trial took 585 ms against a 207 ms median. Treat the rankings as
+provisional. Conversion also raised observed load time from 449 ms to
+870–988 ms in one load per mode. Short requests may lose time overall.
+
+The bandwidth model assumes the same effective bandwidth in every mode.
+It substitutes stored projection bytes including scales in the v2A estimate,
+keeping KV and logits in FP32. Calibration measured 12.635 GB/s triad and
+97.924 GFLOP/s single-thread FMA. The model predicts 6.32 GFLOP/s for
+FP32 decode and 24.43 for INT8. Measured rates were 5.81 and 17.93.
+INT8 widening and scaling cost instructions. The half-width formats
+exceeded their predicted ratios. Their matrices fit within the reported
+260 MiB L3 and the compressed kernels use a different SIMD loop. Neither
+cache residency nor actual DRAM traffic was measured. For prefill, reuse
+across prompt rows raises arithmetic intensity into the compute-bound
+region. Repeated tile conversion can outweigh the smaller weight reads.
+
+On the 2-layer, width-128 model, FP32 already fits in cache. FP16, BF16 and
+INT8 achieved 1.67×, 1.42× and 1.38× decode speedups against byte ratios of
+1.79×, 1.79× and 2.90×. All three also slowed prefill on this model.
+
+### Numerical drift on the larger model
+
+| Mode | Perplexity | Mean absolute logit error | Max absolute error | RMSE | Top-1 agreement |
+|---|---:|---:|---:|---:|---:|
+| FP32 | 305.656 | 0 | 0 | 0 | 17/17 |
+| FP16 | 305.651 | 0.000324 | 0.001611 | 0.000419 | 17/17 |
+| BF16 | 305.463 | 0.002463 | 0.012594 | 0.003079 | 17/17 |
+| INT8 | 306.569 | 0.011432 | 0.049503 | 0.014232 | 17/17 |
+
+Each model uses seed 42, random weights, a 256-token vocabulary and a
+64-token context. FP32 logits were checked against PyTorch. Errors compare
+each mode with FP32 at the same 17 target positions. This short synthetic
+test measures numerical drift only. Evaluate a trained checkpoint on
+held-out text before drawing conclusions about language quality.

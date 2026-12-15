@@ -1,0 +1,53 @@
+{
+  "model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "cores": 3,
+  "threads": 3,
+  "quota": "200000 100000",
+  "os": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "compiler": "c++ (Debian 14.2.0-19) 14.2.0",
+  "governor": "unavailable",
+  "turbo_disabled": "unavailable",
+  "isa": {
+    "avx2": true,
+    "avx512f": true,
+    "fma": true,
+    "avx512_vnni": true,
+    "avx512_bf16": true
+  },
+  "L2": 2097152,
+  "line": 64,
+  "L1": 49152,
+  "L3": 272629760,
+  "median": {
+    "fma_1": 97.924,
+    "fma_3": 140.857,
+    "copy": 20.009,
+    "triad": 12.635
+  },
+  "samples": {
+    "fma_1": [
+      92.122,
+      97.924,
+      102.773
+    ],
+    "fma_3": [
+      140.857,
+      140.012,
+      142.181
+    ],
+    "copy": [
+      18.541,
+      24.139,
+      20.009
+    ],
+    "triad": [
+      8.699,
+      13.537,
+      12.635
+    ]
+  },
+  "revision": "8949c97814f2b2d4b064dac460f37ac5fa4eac1b",
+  "torch": "2.15.0+cpu",
+  "numpy": "2.5.5",
+  "projection_simd": true
+}
