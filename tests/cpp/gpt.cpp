@@ -45,3 +45,33 @@ TEST(GPT, ReclaimAfterExhaustion) {
   EXPECT_TRUE(d.release(a).ok());
   EXPECT_EQ(d.stats().pool.free_blocks, 2u);
 }
+#include <atomic>
+#include <thread>
+TEST(GPT, ReleaseSerializesWithAppend) {
+  auto engine =
+      PagedDecoder::create({5, 4, 2, 1, 8}, fixture_weights(), {2, 5}, 1, 5);
+  ASSERT_TRUE(engine.ok());
+  auto d = engine.take();
+  int ids[] = {1, 2};
+  float out[8];
+  for (int round = 0; round < 100; ++round) {
+    auto id = d.start(ids, out).take();
+    std::atomic<bool> go{false};
+    Status status;
+    std::thread worker([&] {
+      float logits[8];
+      while (!go.load())
+        std::this_thread::yield();
+      status = d.append(id, 3, logits);
+    });
+    go = true;
+    EXPECT_TRUE(d.release(id).ok());
+    auto fresh = d.start(ids, out);
+    worker.join();
+    ASSERT_TRUE(fresh.ok());
+    EXPECT_TRUE(status.ok() || status.code == Code::BadFormat);
+    EXPECT_EQ(d.stats().pool.tokens, 2u);
+    EXPECT_TRUE(d.consistent());
+    EXPECT_TRUE(d.release(fresh.value()).ok());
+  }
+}

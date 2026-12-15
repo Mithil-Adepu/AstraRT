@@ -125,3 +125,19 @@ TEST(GPT, NoNewAcrossBucketBoundary) {
   ASSERT_TRUE(prompt.ok() && next.ok());
   EXPECT_EQ(allocations, 0);
 }
+#include "astra/gpt/paged.h"
+TEST(GPT, PageBoundaryDoesNotAllocate) {
+  auto engine = gpt::PagedDecoder::create({5, 4, 2, 1, 8},
+                                          gpt::fixture_weights(), {2, 5}, 2, 3);
+  ASSERT_TRUE(engine.ok());
+  float logits[8];
+  int ids[] = {1, 2};
+  auto seq = engine.value().start(ids, logits);
+  ASSERT_TRUE(seq.ok());
+  allocations = 0;
+  armed = true;
+  auto next = engine.value().append(seq.value(), 4, logits);
+  armed = false;
+  EXPECT_TRUE(next.ok());
+  EXPECT_EQ(allocations, 0);
+}
