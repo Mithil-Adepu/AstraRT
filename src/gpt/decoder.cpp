@@ -1,6 +1,8 @@
 #include "astra/gpt/decoder.h"
+#include "astra/gpt/paged.h"
 #include "astra/ops/decode.h"
 #include "astra/ops/ops.h"
+#include <mutex>
 #include <stdexcept>
 namespace astra::gpt {
 namespace {
@@ -72,9 +74,22 @@ struct Decoder::State {
   Norm final;
   std::vector<Schedule> prompts, appends;
   Buffer cache, workspace;
+  size_t slots;
   size_t cursor = 0, last_bucket = 0;
-  State(Config c, Weights &&w, const std::vector<size_t> &buckets)
-      : cfg(c), weights(std::move(w)) {
+  State(Config c, Weights &&w, const std::vector<size_t> &buckets,
+        size_t physical)
+      : cfg(c), weights(std::move(w)), slots(physical) {
+    {
+      auto [cap, d, h, l, v] = c;
+      if (!cap || !d || !h || !l || !v || d % h ||
+          std::max({cap, d, l, v}) > INT32_MAX || buckets.empty() ||
+          !buckets.front() || buckets.back() != cap ||
+          !std::is_sorted(buckets.begin(), buckets.end()) ||
+          std::adjacent_find(buckets.begin(), buckets.end()) != buckets.end())
+        throw std::invalid_argument("invalid GPT dimensions or buckets");
+    }
+    if (!physical || physical > INT64_MAX)
+      throw std::invalid_argument("invalid KV capacity");
     const int64_t d = c.width, t = c.capacity, l = c.layers, v = c.vocab;
     auto param = [&](std::string key, Shape shape) {
       auto it = weights.find(key);
@@ -98,23 +113,42 @@ struct Decoder::State {
                         param(prefix + "up.weight", {d, 4 * d}),
                         param(prefix + "down.weight", {4 * d, d})});
     }
-    cache.resize(count({l, 2, t, d}));
+    cache.resize(count({l, 2, int64_t(slots), d}));
     workspace.resize(count({8, t, d}));
     for (auto n : buckets) {
       prompts.emplace_back(n, c.layers, false);
       appends.emplace_back(n, c.layers, true);
     }
   }
-  Status run(bool append, Span<const int> ids, Span<float> out, int pad) {
+  Status run(bool append, Span<const int> ids, Span<float> out, int pad,
+             PageDirectory *pool = nullptr, SequenceId *seq = nullptr,
+             size_t span = 0) {
     const size_t cap = cfg.capacity, d = cfg.width, heads = cfg.heads,
                  v = cfg.vocab;
-    const size_t start = append ? cursor : 0;
-    if (!ids.size() || ids.size() > cap - start || (append && !cursor) ||
+    const size_t start = append ? (pool ? pool->length(*seq) : cursor) : 0;
+    if (append && pool && !start)
+      return {Code::BadFormat, "unknown sequence"};
+    if (!ids.size() || ids.size() > cap - start || (append && !start) ||
         out.size() != v)
       return {Code::ShapeMismatch, "invalid sequence length, state or output"};
     auto valid = [&](int id) { return id >= 0 && size_t(id) < v; };
     if (!valid(pad) || !std::all_of(ids.begin(), ids.end(), valid))
       return {Code::BadFormat, "token outside vocabulary"};
+    // Reserve before touching any KV rows. Execution below is allocation-free.
+    KVLayout layout;
+    if (pool) {
+      if (append) {
+        auto s = pool->append(*seq);
+        if (!s.ok())
+          return s;
+      } else {
+        auto id = pool->create(ids.size());
+        if (!id.ok())
+          return id.status();
+        *seq = id.take();
+      }
+      layout = {pool->table(*seq), span};
+    }
     auto &plans = append ? appends : prompts;
     const auto &plan = *std::lower_bound(
         plans.begin(), plans.end(), start + ids.size(),
@@ -143,15 +177,16 @@ struct Decoder::State {
         linear(norm, layers[i].qkv, wide, rows, d, 3 * d);
         break;
       case Stage::Attention: {
-        float *k = cache.data() + i * 2 * cap * d, *values = k + cap * d;
+        float *k = cache.data() + i * 2 * slots * d, *values = k + slots * d;
         std::fill_n(ctx, stride, 0.f);
         for (size_t r = 0; r < ids.size(); r++) {
           const size_t pos = start + r;
+          const size_t physical = layout.row(pos);
           auto q = wide + 3 * r * d;
-          std::copy_n(q + d, d, k + pos * d);
-          std::copy_n(q + 2 * d, d, values + pos * d);
+          std::copy_n(q + d, d, k + physical * d);
+          std::copy_n(q + 2 * d, d, values + physical * d);
           online_attention(q, k, values, ctx + r * d, pos + 1, d, heads,
-                           plan.tiles);
+                           plan.tiles, layout);
         }
         break;
       }
@@ -178,8 +213,10 @@ struct Decoder::State {
         break;
       }
     }
-    cursor = start + ids.size();
-    last_bucket = plan.limit;
+    if (!pool) {
+      cursor = start + ids.size();
+      last_bucket = plan.limit;
+    }
     return {};
   }
 };
@@ -189,15 +226,9 @@ Decoder::Decoder(Decoder &&) noexcept = default;
 Result<Decoder> Decoder::create(Config c, Weights w,
                                 std::vector<size_t> buckets) {
   using R = Result<Decoder>;
-  auto [cap, d, h, l, v] = c;
-  if (!cap || !d || !h || !l || !v || d % h ||
-      std::max({cap, d, l, v}) > INT32_MAX || buckets.empty() ||
-      !buckets.front() || buckets.back() != cap ||
-      !std::is_sorted(buckets.begin(), buckets.end()) ||
-      std::adjacent_find(buckets.begin(), buckets.end()) != buckets.end())
-    return R::err({Code::BadFormat, "invalid GPT dimensions or buckets"});
   try {
-    return R::ok(Decoder(std::make_unique<State>(c, std::move(w), buckets)));
+    return R::ok(
+        Decoder(std::make_unique<State>(c, std::move(w), buckets, c.capacity)));
   } catch (const std::bad_alloc &) {
     return R::err({Code::OOM, "GPT allocation"});
   } catch (const std::exception &e) {
@@ -217,4 +248,63 @@ Stats Decoder::stats() const {
 }
 size_t Decoder::capacity() const { return state->cfg.capacity; }
 size_t Decoder::vocab() const { return state->cfg.vocab; }
+} // namespace astra::gpt
+namespace astra::gpt {
+struct PagedDecoder::Impl {
+  std::mutex lock;
+  size_t span;
+  PageDirectory pages;
+  Decoder::State engine;
+  Impl(Config c, Weights w, const std::vector<size_t> &buckets,
+       size_t block_tokens, size_t blocks)
+      : span(block_tokens), pages(span, blocks, c.capacity),
+        engine(c, std::move(w), buckets, span * blocks) {}
+};
+PagedDecoder::PagedDecoder(std::unique_ptr<Impl> p) : impl(std::move(p)) {}
+PagedDecoder::~PagedDecoder() = default;
+PagedDecoder::PagedDecoder(PagedDecoder &&) noexcept = default;
+Result<PagedDecoder> PagedDecoder::create(Config c, Weights w,
+                                          std::vector<size_t> buckets,
+                                          size_t span, size_t blocks) {
+  using R = Result<PagedDecoder>;
+  try {
+    if (!span || !blocks || span > c.capacity || blocks > SIZE_MAX / span)
+      return R::err({Code::BadFormat, "invalid KV pool geometry"});
+    return R::ok(PagedDecoder(
+        std::make_unique<Impl>(c, std::move(w), buckets, span, blocks)));
+  } catch (const std::bad_alloc &) {
+    return R::err({Code::OOM, "paged GPT allocation"});
+  } catch (const std::exception &e) {
+    return R::err({Code::BadFormat, e.what()});
+  }
+}
+Result<SequenceId> PagedDecoder::start(Span<const int> ids, Span<float> out,
+                                       int pad) {
+  std::lock_guard<std::mutex> guard(impl->lock);
+  SequenceId id = 0;
+  auto s =
+      impl->engine.run(false, ids, out, pad, &impl->pages, &id, impl->span);
+  if (!s.ok())
+    return Result<SequenceId>::err(s);
+  return Result<SequenceId>::ok(std::move(id));
+}
+Status PagedDecoder::append(SequenceId id, int token, Span<float> out) {
+  std::lock_guard<std::mutex> guard(impl->lock);
+  return impl->engine.run(true, {&token, 1}, out, 0, &impl->pages, &id,
+                          impl->span);
+}
+Status PagedDecoder::release(SequenceId id) {
+  std::lock_guard<std::mutex> guard(impl->lock);
+  return impl->pages.release(id);
+}
+PagedStats PagedDecoder::stats() const {
+  std::lock_guard<std::mutex> guard(impl->lock);
+  return {impl->pages.stats(), impl->engine.cache.size() * sizeof(float),
+          impl->engine.workspace.size() * sizeof(float)};
+}
+bool PagedDecoder::consistent() const {
+  std::lock_guard<std::mutex> guard(impl->lock);
+  return impl->pages.consistent();
+}
+size_t PagedDecoder::vocab() const { return impl->engine.cfg.vocab; }
 } // namespace astra::gpt

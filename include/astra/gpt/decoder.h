@@ -15,6 +15,7 @@ struct Stats {
   size_t position, bucket, plans, kv_bytes, workspace_bytes;
 };
 class Decoder {
+  friend class PagedDecoder;
   struct State;
   std::unique_ptr<State> state;
   explicit Decoder(std::unique_ptr<State>);
