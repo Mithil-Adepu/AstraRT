@@ -50,6 +50,21 @@ output = runtime.run(np.ones((8, 64), dtype=np.float32))
 print(output.shape, runtime.native.stats())
 ```
 
+## v2A · GPT generation
+
+After the setup above, exercise the single-sequence decoder with
+
+```sh
+python python/generate.py "Astra" --tokens 12 --temperature 0.8 --top-k 10
+make bench-gpt
+```
+
+The offline demo uses random weights to test token generation. The native
+decoder supports static prompt buckets, preallocated KV storage, online
+causal attention and fused residual normalization. The eight-layer benchmark
+measured 168.66 prompt tokens/s and 37.12 decode tokens/s on one VM thread.
+See the [GPT guide](docs/V2A.md) and [measurements](docs/BENCHMARKS.md#v2a--prefill-and-cached-decode).
+
 ## Test and measure
 
 ```sh
@@ -68,7 +83,7 @@ checks need `make test`. The benchmark sweep assumes AVX2. It writes to
 individual kernel with `build/release/gemm_bench 6 512 2` for V6, N=512,
 two threads. Use `ASTRA_FORCE_ISA=scalar` for portable kernels.
 
-## What the measurements show
+## v1 measurements
 
 On the recorded Xeon VM, the fused and prepacked batch-8 MLP used a
 4096-byte activation arena. Its median time was 4.29 µs versus 10.89 µs
@@ -78,7 +93,7 @@ extrapolating.
 
 ![GEMM roofline](docs/roofline.png)
 
-## Scope and limitations
+## v1 scope and limitations
 
 Fixed positive shapes of rank 1–4, contiguous float32 external arrays,
 one executor per caller and an explicit operator whitelist. The Python
@@ -96,7 +111,8 @@ quota. Extra threads and packing can slow small inputs.
 | v1 M3 | Trace → serialize → validate → bind → execute | PyTorch comparisons and malformed files |
 | v1 M4 | Plan lifetimes → check overlap → prepack → fuse → parallelize | Allocation counter, memory and scaling studies |
 | v1 M5 | Attention → transformer → trace → report | Per-layer and end-to-end comparisons |
-| v2A / v2B | Prefill and decode → bucket checks → paged KV | Logits, tokens/s, block ownership |
+| v2A | Prefill and decode → bucket checks → sampling | [Logits, tokens/s and roofline](docs/V2A.md) |
+| v2B (planned) | Paged KV → reclamation | Block ownership and fragmentation |
 | v3 | Mixed precision → quantization → error analysis | Accuracy and measured decode cost |
 | v4 | Scheduling → batching → concurrency tests | Tail latency and race checks |
 | v5 | Emulation → calibration → placement experiments | Held-out prediction error and emulated timings |
