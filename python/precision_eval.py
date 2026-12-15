@@ -63,10 +63,14 @@ def evaluate(path, ids):
     return rows
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("text", type=Path)
     args = parser.parse_args()
     tokens = byte_tokenizer().encode(args.text.read_text(encoding="utf-8")).ids
     print(json.dumps(evaluate(args.checkpoint, tokens), indent=2))
+
+
+if __name__ == "__main__":
+    main()

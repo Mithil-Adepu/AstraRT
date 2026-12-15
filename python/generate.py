@@ -23,8 +23,13 @@ def main():
         parser.error("prompt cannot be empty")
     path = args.checkpoint
     if path is None:
-        import torch
-        from models.gpt import GPT
+        try:
+            import torch
+        except ImportError:
+            parser.error(
+                "install astrart[export] for demo weights or pass --checkpoint"
+            )
+        from astrart_export.model import GPT
         from astrart_export.gpt import export_gpt
 
         torch.manual_seed(args.seed)

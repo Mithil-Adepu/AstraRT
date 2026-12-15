@@ -1,6 +1,6 @@
 import numpy as np
 import torch
-from models.gpt import GPT
+from astrart_export.model import GPT
 
 
 def export_gpt(model, path):

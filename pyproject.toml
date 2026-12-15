@@ -1,0 +1,28 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "pybind11>=2.13.6,<3", "nlohmann-json>=3.11,<4"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "astrart"
+version = "1.0.0"
+description = "CPU inference for static FP32 graphs and paged GPT decoding"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.24", "tokenizers>=0.20,<1"]
+
+[project.optional-dependencies]
+export = ["torch>=2.2"]
+
+[project.urls]
+Repository = "https://github.com/Mithil-Adepu/AstraRT"
+
+[project.scripts]
+astrart-generate = "astrart_tools.generate:main"
+astrart-eval = "astrart_tools.precision_eval:main"
+
+[tool.scikit-build]
+cmake.version = ">=3.20"
+cmake.args = ["-DASTRA_PYTHON=ON", "-DBUILD_TESTING=OFF"]
+build.targets = ["_astrart", "_astra_gpt"]
+wheel.packages = ["python/astrart_export"]
+sdist.exclude = ["build", "dist", ".venv"]
