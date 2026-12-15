@@ -41,7 +41,7 @@ TEST(Runtime, NoNew) {
   }
   auto exec = Executor::create(std::move(g), {}, {},
                                std::make_unique<CpuBackend>(), {});
-  ASSERT_TRUE(exec.ok());
+  ASSERT_TRUE(exec.ok()) << exec.status().msg;
   float x[9] = {2}, y[9] = {};
   TensorView in{0, x, {9}, {1}};
   MutTensorView out{4, y, {9}, {1}};
@@ -67,4 +67,46 @@ void *operator new(size_t n, const std::nothrow_t &) noexcept {
 }
 void operator delete(void *p, const std::nothrow_t &) noexcept {
   ::operator delete(p);
+}
+#include "astra/graph/optimizer.h"
+#include <cmath>
+#include <fstream>
+TEST(Runtime, ExportedNetworks) {
+  const char *dir = std::getenv("ASTRA_FIXTURES");
+  if (!dir)
+    GTEST_SKIP() << "Run bench/fixtures.py and set ASTRA_FIXTURES";
+  for (auto name : {"mlp", "transformer"})
+    for (bool fuse : {false, true}) {
+      auto root = std::string(dir) + "/" + name + "/";
+      auto graph = load_graph(root + "graph.json");
+      ASSERT_TRUE(graph.ok()) << graph.status().msg;
+      auto g = graph.take();
+      auto weights = WeightStore::load(root + "weights.bin", g);
+      ASSERT_TRUE(weights.ok());
+      auto w = weights.take();
+      ASSERT_TRUE(optimize(g, w, fuse).ok());
+      auto input = g.tensors[g.inputs[0]], output = g.tensors[g.outputs[0]];
+      std::vector<float> x(numel(input.shape).value()),
+          y(numel(output.shape).value(), NAN), expected(y.size());
+      ASSERT_TRUE(std::ifstream(root + "input.bin", std::ios::binary)
+                      .read(reinterpret_cast<char *>(x.data()), x.size() * 4));
+      ASSERT_TRUE(std::ifstream(root + "expected.bin", std::ios::binary)
+                      .read(reinterpret_cast<char *>(expected.data()),
+                            expected.size() * 4));
+      auto e = Executor::create(std::move(g), std::move(w), {},
+                                std::make_unique<CpuBackend>(),
+                                {1, false, true, fuse});
+      ASSERT_TRUE(e.ok()) << e.status().msg;
+      TensorView in{input.id, x.data(), input.shape, contiguous(input.shape)};
+      MutTensorView out{output.id, y.data(), output.shape,
+                        contiguous(output.shape)};
+      allocations = 0;
+      armed = true;
+      auto s = e.value().run({&in, 1}, {&out, 1});
+      armed = false;
+      ASSERT_TRUE(s.ok());
+      EXPECT_EQ(allocations, 0);
+      for (size_t i = 0; i < y.size(); i++)
+        ASSERT_NEAR(y[i], expected[i], 1e-5 + 1e-4 * std::abs(expected[i]));
+    }
 }

@@ -21,6 +21,9 @@ jobs:
       - run: pip install numpy pytest && pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: cmake --preset release -DASTRA_PYTHON=ON -DBUILD_TESTING=OFF
       - run: cmake --build --preset release -j2 --target _astrart
+      - run: PYTHONPATH=python python bench/fixtures.py build/fixtures
+      - run: cmake --preset asan-ubsan && cmake --build --preset asan-ubsan -j2 --target test_noalloc
+      - run: ASTRA_FIXTURES="$PWD/build/fixtures" build/asan-ubsan/test_noalloc
       - run: PYTHONPATH=python:build/release pytest tests/py
   tsan:
     runs-on: ubuntu-latest
