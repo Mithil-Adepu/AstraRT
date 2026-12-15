@@ -94,6 +94,15 @@ admission. Graph runtimes also support optional inter-op parallelism.
 See the [serving guide](docs/V4.md) for examples. Run `make bench-serving`
 to reproduce the [throughput and latency study](docs/BENCHMARKS.md#v4-concurrent-serving).
 
+## v5 · Emulated placement
+
+Run `make bench-emulation` to calibrate a cost model, select layer
+placements and measure the results on held-out dense networks. Both
+locations execute on CPU. The emulated device has its own queue and
+storage with bandwidth-limited copies. This experiment is opt-in.
+
+See the [v5 guide](docs/V5.md) and [measured results](docs/BENCHMARKS.md#v5-emulated-placement).
+
 ## Test and measure
 
 ```sh
@@ -144,6 +153,6 @@ quota. Extra threads and packing can slow small inputs.
 | v2B | Paged KV → reclamation | [Ownership and fragmentation](docs/V2B.md) |
 | v3 | Mixed precision → quantization → error analysis | [Logit error and measured decode cost](docs/BENCHMARKS.md#v3-projection-precision) |
 | v4 | Scheduling → batching → concurrency tests | [Tail latency and race checks](docs/V4.md#reproduce-the-checks) |
-| v5 | Emulation → calibration → placement experiments | Held-out prediction error and emulated timings |
+| v5 | Emulation → calibration → placement experiments | [Held-out prediction error and emulated timings](docs/BENCHMARKS.md#v5-emulated-placement) |
 
 Later versions require review of the preceding version's results and bottleneck.
