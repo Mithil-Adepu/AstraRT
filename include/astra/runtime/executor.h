@@ -1,8 +1,9 @@
 #include "astra/profiler/profiler.h"
 #pragma once
-#include "astra/backend/backend.h"
 #include "astra/memory/planner.h"
+#include "astra/memory/waves.h"
 #include "astra/memory/weight_store.h"
+#include "astra/runtime/queue.h"
 namespace astra {
 struct ExecOpts {
   int threads = 1;
@@ -10,6 +11,7 @@ struct ExecOpts {
   bool profile = false;
   bool prepack = false;
   bool capture = false;
+  size_t inter_op = 1;
 };
 
 class Executor {
@@ -28,6 +30,11 @@ public:
 private:
   std::unique_ptr<IBackend> cpu_;
   ExecOpts opts_;
+  Waves waves_;
+  std::vector<std::unique_ptr<CommandQueue>> queues_;
+  std::vector<CommandQueue::CompletionEvent> completions_;
+  Status execute_node(int, ExecCtx &);
+  Status dispatch();
   std::vector<TensorView> slots_;
   std::vector<Block> stage_;
   Block arena_{nullptr, std::free};

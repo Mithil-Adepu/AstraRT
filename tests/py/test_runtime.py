@@ -152,3 +152,29 @@ def test_attention_strides(tmp_path):
     (tmp_path / "graph.json").write_text(json.dumps(g))
     with pytest.raises(ValueError):
         Runtime.load(tmp_path)
+
+
+def test_inter_op(tmp_path):
+    import _astrart
+
+    class Branches(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.left = nn.Linear(64, 64)
+            self.right = nn.Linear(64, 64)
+
+        def forward(self, x):
+            return self.left(x) + self.right(x)
+
+    model = Branches().eval()
+    x = torch.randn(32, 64)
+    export(model, x, tmp_path)
+    with pytest.raises(ValueError):
+        Runtime.load(tmp_path, inter_op=2, threads=_astrart.cpu_budget())
+    if _astrart.cpu_budget() < 2:
+        pytest.skip("requires two CPUs")
+    serial = Runtime.load(tmp_path, prepack=True)
+    parallel = Runtime.load(tmp_path, prepack=True, inter_op=2, capture=True)
+    for _ in range(20):
+        a = torch.randn_like(x).numpy()
+        np.testing.assert_array_equal(serial.run(a), parallel.run(a))

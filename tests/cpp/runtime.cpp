@@ -57,3 +57,42 @@ TEST(Runtime, QueueCompletionAndReuse) {
     ASSERT_EQ(output, i);
   }
 }
+TEST(Runtime, ParallelBranches) {
+  auto make = [](size_t workers) {
+    Graph g{};
+    g.version = 1;
+    g.inputs = {0, 1};
+    g.outputs = {4};
+    for (int i = 0; i < 5; ++i)
+      g.tensors.push_back({i,
+                           "x",
+                           {2},
+                           DType::F32,
+                           i < 2    ? Kind::Input
+                           : i == 4 ? Kind::Output
+                                    : Kind::Activation});
+    g.nodes = {{0, Op::Relu, {0}, {2}, {}, {}},
+               {1, Op::Relu, {1}, {3}, {}, {}},
+               {2, Op::Add, {2, 3}, {4}, {}, {}}};
+    return Executor::create(std::move(g), {}, {},
+                            std::make_unique<CpuBackend>(),
+                            {1, false, true, false, true, workers});
+  };
+  EXPECT_FALSE(make(0).ok());
+  EXPECT_FALSE(make(cpu_budget() + 1).ok());
+  if (cpu_budget() < 2)
+    GTEST_SKIP();
+  auto result = make(2);
+  ASSERT_TRUE(result.ok()) << result.status().msg;
+  auto e = result.take();
+  float a[] = {1, -2}, b[] = {-3, 4}, c[2];
+  TensorView inputs[] = {{0, a, {2}, {1}}, {1, b, {2}, {1}}};
+  MutTensorView out{4, c, {2}, {1}};
+  for (int i = 0; i < 500; ++i) {
+    a[0] = i;
+    ASSERT_TRUE(e.run(inputs, {&out, 1}).ok());
+    ASSERT_EQ(c[0], i);
+    ASSERT_EQ(c[1], 4);
+    ASSERT_EQ(e.snapshots[0][0], i);
+  }
+}

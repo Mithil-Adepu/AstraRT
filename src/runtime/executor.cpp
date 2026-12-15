@@ -11,7 +11,9 @@ Result<Executor> Executor::create(Graph &&g, WeightStore &&w, Plan &&p,
     auto status = infer_shapes(g);
     if (!status.ok())
       return R::err(status);
-    if (!cpu || opts.threads < 1)
+    if (!cpu || opts.threads < 1 || !opts.inter_op ||
+        (opts.inter_op > 1 &&
+         opts.inter_op > cpu_budget() / size_t(opts.threads)))
       return R::err({Code::BadFormat, "invalid execution settings"});
     ScratchReq req;
     for (auto &node : g.nodes) {
@@ -80,6 +82,13 @@ Result<Executor> Executor::create(Graph &&g, WeightStore &&w, Plan &&p,
       if (opts.capture)
         e.snapshots.emplace_back(numel(g.tensors[n.out[0]].shape).value());
     }
+    if (opts.inter_op > 1) {
+      e.waves_ = plan_waves(g, p);
+      e.completions_.reserve(opts.inter_op);
+      for (size_t i = 0; i < opts.inter_op; ++i)
+        e.queues_.push_back(
+            std::make_unique<CommandQueue>(opts.threads, p.scratch_bytes));
+    }
     e.g_ = std::move(g);
     e.w_ = std::move(w);
     e.p_ = std::move(p);
@@ -91,6 +100,109 @@ Result<Executor> Executor::create(Graph &&g, WeightStore &&w, Plan &&p,
   } catch (const std::exception &e) {
     return R::err({Code::BadFormat, e.what()});
   }
+}
+Status Executor::execute_node(int id, ExecCtx &ctx) {
+  auto &node = g_.nodes[id];
+  auto &slot = slots_[node.out[0]];
+  {
+    Event *event = opts_.profile ? &events[node.id] : nullptr;
+    Scope timer(event);
+    ctx.pack_ns = 0;
+    if (view(node.op)) {
+      auto &parent = slots_[node.in[0]];
+      slot.data = parent.data;
+      if (node.op == Op::Transpose) {
+        auto &perm = std::get<std::vector<int64_t>>(node.attrs.at("perm"));
+        for (size_t i = 0; i < perm.size(); ++i)
+          slot.strides[i] = parent.strides[perm[i]];
+      }
+    } else {
+      TensorView args[3];
+      for (size_t i = 0; i < node.in.size(); i++)
+        args[i] = slots_[node.in[i]];
+      MutTensorView dst{slot.id, const_cast<void *>(slot.data), slot.shape,
+                        slot.strides};
+      ctx.packed = nullptr;
+      if (node.op == Op::Gemm) {
+        auto b = w_.get_packed(node.in[1]);
+        if (b && b->trans == std::get<bool>(node.attrs.at("transB")) &&
+            b->NR == (avx2() ? 128 : 96))
+          ctx.packed = b->data;
+      }
+      auto s = cpu_->execute(node, {args, node.in.size()}, {&dst, 1}, ctx);
+      if (!s.ok())
+        return s;
+    }
+    if (event)
+      event->pack_ns = ctx.pack_ns;
+  }
+  if (opts_.capture) {
+    auto &snap = snapshots[node.id];
+    for (size_t i = 0; i < snap.size(); i++)
+      snap[i] = slot.as<float>()[offset(i, slot.shape, slot.strides)];
+  }
+  return {};
+}
+Status Executor::dispatch() {
+  ExecCtx ctx{opts_.threads,
+              p_.scratch_bytes
+                  ? static_cast<char *>(arena_.get()) + p_.scratch_offset
+                  : nullptr,
+              p_.scratch_bytes};
+
+  // Caller-owned buffers can alias even when graph IDs differ. Preserve
+  // synchronous ordering in that case instead of racing on external data.
+  bool parallel = !queues_.empty();
+  if (parallel) {
+    auto overlap = [&](int a, int b) {
+      auto x = reinterpret_cast<uintptr_t>(slots_[a].data);
+      auto y = reinterpret_cast<uintptr_t>(slots_[b].data);
+      return x <= y ? y - x < bytes(slots_[a].shape).value()
+                    : x - y < bytes(slots_[b].shape).value();
+    };
+    for (int out : g_.outputs) {
+      for (int in : g_.inputs)
+        if (overlap(out, in))
+          parallel = false;
+      for (int other : g_.outputs)
+        if (out != other && overlap(out, other))
+          parallel = false;
+    }
+  }
+  if (!parallel) {
+    for (auto &node : g_.nodes) {
+      auto status = execute_node(node.id, ctx);
+      if (!status.ok())
+        return status;
+    }
+    return {};
+  }
+  auto call = [](void *self, int id, ExecCtx &context) {
+    return static_cast<Executor *>(self)->execute_node(id, context);
+  };
+  for (auto &wave : waves_) {
+    if (wave.size() == 1) {
+      auto s = execute_node(wave.front(), ctx);
+      if (!s.ok())
+        return s;
+      continue;
+    }
+    for (size_t base = 0; base < wave.size(); base += queues_.size()) {
+      completions_.clear();
+      for (size_t j = 0; j < queues_.size() && base + j < wave.size(); ++j)
+        completions_.push_back(queues_[j]->submit(call, this, wave[base + j]));
+      // Even on error, join every peer before releasing borrowed buffers.
+      Status first;
+      for (auto &done : completions_) {
+        auto s = done.wait();
+        if (first.ok() && !s.ok())
+          first = std::move(s);
+      }
+      if (!first.ok())
+        return first;
+    }
+  }
+  return {};
 }
 Status Executor::run(Span<const TensorView> inputs,
                      Span<MutTensorView> outputs) {
@@ -136,52 +248,7 @@ Status Executor::run(Span<const TensorView> inputs,
         is_contiguous(outputs[i].shape, outputs[i].strides)
             ? outputs[i].data
             : stage_[g_.outputs[i]].get();
-  ExecCtx ctx{opts_.threads,
-              p_.scratch_bytes
-                  ? static_cast<char *>(arena_.get()) + p_.scratch_offset
-                  : nullptr,
-              p_.scratch_bytes};
-  Status s;
-  for (auto &node : g_.nodes) {
-    auto &slot = slots_[node.out[0]];
-    {
-      Event *event = opts_.profile ? &events[node.id] : nullptr;
-      Scope timer(event);
-      ctx.pack_ns = 0;
-      if (view(node.op)) {
-        auto &parent = slots_[node.in[0]];
-        slot.data = parent.data;
-        if (node.op == Op::Transpose) {
-          auto &perm = std::get<std::vector<int64_t>>(node.attrs.at("perm"));
-          for (size_t i = 0; i < perm.size(); ++i)
-            slot.strides[i] = parent.strides[perm[i]];
-        }
-      } else {
-        TensorView args[3];
-        for (size_t i = 0; i < node.in.size(); i++)
-          args[i] = slots_[node.in[i]];
-        MutTensorView dst{slot.id, const_cast<void *>(slot.data), slot.shape,
-                          slot.strides};
-        ctx.packed = nullptr;
-        if (node.op == Op::Gemm) {
-          auto b = w_.get_packed(node.in[1]);
-          if (b && b->trans == std::get<bool>(node.attrs.at("transB")) &&
-              b->NR == (avx2() ? 128 : 96))
-            ctx.packed = b->data;
-        }
-        s = cpu_->execute(node, {args, node.in.size()}, {&dst, 1}, ctx);
-        if (!s.ok())
-          break;
-      }
-      if (event)
-        event->pack_ns = ctx.pack_ns;
-    }
-    if (opts_.capture) {
-      auto &snap = snapshots[node.id];
-      for (size_t i = 0; i < snap.size(); i++)
-        snap[i] = slot.as<float>()[offset(i, slot.shape, slot.strides)];
-    }
-  }
+  auto s = dispatch();
   if (s.ok())
     for (size_t i = 0; i < outputs.size(); i++) {
       auto &v = outputs[i];

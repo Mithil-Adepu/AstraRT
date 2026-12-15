@@ -29,11 +29,12 @@ PYBIND11_MODULE(_astrart, m) {
     gemm(g, version);
     return c;
   });
+  m.def("cpu_budget", &cpu_budget);
   py::class_<Executor>(m, "Runtime")
       .def_static(
           "load",
           [](std::string path, int threads, bool fuse, bool prepack,
-             bool profile, bool capture) {
+             bool profile, bool capture, size_t inter_op) {
             auto g = checked(load_graph(path + "/graph.json"));
             auto w = checked(WeightStore::load(path + "/weights.bin", g));
             auto s = optimize(g, w, fuse);
@@ -41,11 +42,11 @@ PYBIND11_MODULE(_astrart, m) {
               throw py::value_error(s.msg);
             return checked(Executor::create(
                 std::move(g), std::move(w), {}, std::make_unique<CpuBackend>(),
-                {threads, false, profile, prepack, capture}));
+                {threads, false, profile, prepack, capture, inter_op}));
           },
           py::arg("path"), py::arg("threads") = 1, py::arg("fuse") = false,
           py::arg("prepack") = false, py::arg("profile") = false,
-          py::arg("capture") = false)
+          py::arg("capture") = false, py::arg("inter_op") = 1)
       .def("trace",
            [](Executor &e, const std::string &path) {
              auto s = dump_chrome_trace(e.events, path);
