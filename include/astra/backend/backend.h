@@ -6,6 +6,7 @@ struct ExecCtx {
   void *scratch = nullptr;
   size_t scratch_bytes = 0;
   const float *packed = nullptr;
+  uint64_t pack_ns = 0;
   // future: stream/queue handle (v4) -- default behavior is synchronous
 };
 

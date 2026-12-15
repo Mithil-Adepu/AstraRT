@@ -39,6 +39,11 @@ class Writer:
         return self.g["tensors"][i]["shape"]
 
     def emit(self, op, inputs, shape, **attrs):
+        if op not in ("Transpose", "MatMul", "Contiguous"):
+            inputs = [
+                self.emit("Contiguous", [i], self.shape(i)) if i in self.strided else i
+                for i in inputs
+            ]
         nodes = self.g["nodes"]
         if "shape_attr" in attrs:
             attrs["shape"] = attrs.pop("shape_attr")
@@ -83,6 +88,45 @@ class Writer:
         if not node.args or node.args[0] not in ids:
             raise ValueError(f"unsupported op {target}")
         x = ids[node.args[0]]
+        if target in ("reshape", "view", torch.reshape):
+            return self.emit("Reshape", [x], shape, shape_attr=shape)
+        if target in ("transpose", torch.transpose, "permute"):
+            perm = list(range(len(shape)))
+            if target == "permute":
+                axes = node.args[1:]
+                perm = [
+                    i % len(shape)
+                    for i in (axes[0] if isinstance(axes[0], (tuple, list)) else axes)
+                ]
+            else:
+                i, j = node.args[1:]
+                perm[i], perm[j] = perm[j], perm[i]
+            out = self.emit("Transpose", [x], shape, perm=perm)
+            self.strided.add(out)
+            return out
+        if target == "contiguous":
+            return self.emit("Contiguous", [x], shape)
+        if target in (operator.matmul, torch.matmul):
+            rhs = node.args[1]
+            tr = False
+            if rhs.target == "transpose" and tuple(rhs.args[1:]) == (-2, -1):
+                rhs = rhs.args[0]
+                tr = True
+            y = ids[rhs]
+            if self.shape(x)[:-2] != self.shape(y)[:-2] or len(self.shape(x)) < 2:
+                raise ValueError("unsupported MatMul batch")
+            return self.emit(
+                "MatMul", [x, y], shape, transA=False, transB=tr, alpha=1.0
+            )
+        if (
+            target == operator.mul
+            and len(node.args[0].users) == 1
+            and isinstance(node.args[1], (int, float))
+        ):
+            prev = self.g["nodes"][-1]
+            if prev["out"] == [x] and prev["op"] == "MatMul":
+                prev["attrs"]["alpha"] *= float(node.args[1])
+                return x
         if target == F.gelu or isinstance(target, nn.GELU):
             approx = getattr(
                 target, "approximate", node.kwargs.get("approximate", "none")

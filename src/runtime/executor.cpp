@@ -14,8 +14,21 @@ Result<Executor> Executor::create(Graph &&g, WeightStore &&w, Plan &&p,
     if (!cpu || opts.threads < 1)
       return R::err({Code::BadFormat, "invalid execution settings"});
     ScratchReq req;
-    for (auto &node : g.nodes)
-      req.per_node.push_back(cpu->scratch_bytes(node));
+    for (auto &node : g.nodes) {
+      size_t size = cpu->scratch_bytes(node);
+      if (node.op == Op::MatMul) {
+        size_t total = 0;
+        for (int id : node.in) {
+          auto shape = g.tensors[id].shape;
+          size_t panel = bytes({shape[shape.size() - 2], shape.back()}).value();
+          if (panel > SIZE_MAX - total)
+            return R::err({Code::BadFormat, "scratch overflow"});
+          total += panel;
+        }
+        size = std::max(size, total);
+      }
+      req.per_node.push_back(size);
+    }
     if (p.handle.empty()) {
       auto result = plan_memory(g, {}, req);
       if (!result.ok())
@@ -119,7 +132,13 @@ Status Executor::run(Span<const TensorView> inputs,
   for (auto &node : g_.nodes) {
     auto &slot = slots_[node.out[0]];
     if (view(node.op)) {
-      slot.data = slots_[node.in[0]].data;
+      auto &parent = slots_[node.in[0]];
+      slot.data = parent.data;
+      if (node.op == Op::Transpose) {
+        auto &perm = std::get<std::vector<int64_t>>(node.attrs.at("perm"));
+        for (size_t i = 0; i < perm.size(); ++i)
+          slot.strides[i] = parent.strides[perm[i]];
+      }
       continue;
     }
     TensorView args[3];

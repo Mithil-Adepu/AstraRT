@@ -127,3 +127,28 @@ def test_rows(layer, tmp_path):
         atol=1e-5,
         rtol=1e-4,
     )
+
+
+class AttentionProduct(nn.Module):
+    def forward(self, x, y):
+        a = x.transpose(1, 2)
+        b = y.transpose(1, 2)
+        return ((a @ b.transpose(-2, -1)) * 0.25).transpose(1, 2)
+
+
+def test_attention_strides(tmp_path):
+    x = torch.randn(2, 7, 3, 9)
+    y = torch.randn(2, 5, 3, 9)
+    model = AttentionProduct()
+    g = export(model, (x, y), tmp_path)
+    assert g["nodes"][-1]["op"] == "Contiguous"
+    assert any(n["attrs"].get("transB") for n in g["nodes"])
+    rt = Runtime.load(tmp_path)
+    assert rt.native.stats()["scratch"] == (7 + 5) * 9 * 4
+    np.testing.assert_allclose(
+        rt.run(x.numpy(), y.numpy()), model(x, y).numpy(), atol=1e-5, rtol=1e-4
+    )
+    g["nodes"][0]["attrs"]["perm"] = [0, 0, 0, 1]
+    (tmp_path / "graph.json").write_text(json.dumps(g))
+    with pytest.raises(ValueError):
+        Runtime.load(tmp_path)

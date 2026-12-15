@@ -121,6 +121,37 @@ Status infer_shapes(Graph &g) {
         if (n.in.size() != 1 || !a.empty())
           return bad;
         break;
+      case Op::Transpose: {
+        if (n.in.size() != 1 || a.size() != 1)
+          return bad;
+        auto &perm = std::get<std::vector<int64_t>>(a.at("perm"));
+        if (perm.size() != rank || g.tensors[out].shape.size() != rank)
+          return bad;
+        bool seen[4] = {};
+        for (size_t i = 0; i < rank; i++) {
+          auto j = perm[i];
+          if (j < 0 || size_t(j) >= rank || seen[j])
+            return bad;
+          seen[j] = true;
+          y[i] = x[j];
+          strides[out][i] = strides[n.in[0]][j];
+        }
+        break;
+      }
+      case Op::MatMul: {
+        if (n.in.size() != 2 || rank < 2 || a.size() != 3 ||
+            std::get<bool>(a.at("transA")) ||
+            !std::isfinite(std::get<double>(a.at("alpha"))))
+          return bad;
+        auto b = input(1).shape;
+        bool tr = std::get<bool>(a.at("transB"));
+        if (b.size() != rank ||
+            !std::equal(x.begin(), x.end() - 2, b.begin()) ||
+            x.back() != b[rank - (tr ? 1 : 2)])
+          return mismatch;
+        y[rank - 1] = b[rank - (tr ? 2 : 1)];
+        break;
+      }
       case Op::Reshape: {
         if (n.in.size() != 1 || a.size() != 1 ||
             !is_contiguous(x, strides[n.in[0]]))

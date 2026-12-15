@@ -1,5 +1,7 @@
 #include "astra/backend/cpu_backend.h"
+#include "astra/core/index.h"
 #include "astra/ops/ops.h"
+#include <chrono>
 namespace astra {
 Status CpuBackend::execute(const Node &node, Span<const TensorView> in,
                            Span<MutTensorView> out, ExecCtx &ctx) {
@@ -7,6 +9,36 @@ Status CpuBackend::execute(const Node &node, Span<const TensorView> in,
   auto c = out[0].as<float>();
   auto n = numel(out[0].shape).value();
   switch (node.op) {
+  case Op::MatMul: {
+    auto &shape = in[0].shape;
+    size_t rank = shape.size(), rows = shape[rank - 2], k = shape.back(),
+           cols = out[0].shape.back();
+    size_t batch = n / (rows * cols);
+    bool tr = std::get<bool>(node.attrs.at("transB"));
+    float scale = std::get<double>(node.attrs.at("alpha"));
+    float *left = static_cast<float *>(ctx.scratch);
+    float *right = left + rows * k;
+    for (size_t b = 0; b < batch; ++b) {
+      auto start = std::chrono::steady_clock::now();
+      for (int arg = 0; arg < 2; arg++) {
+        auto &v = in[arg];
+        size_t count = arg ? k * cols : rows * k;
+        auto ptr = v.as<float>() + offset(b * count, v.shape, v.strides);
+        auto dst = arg ? right : left;
+        size_t width = v.shape.back();
+        for (size_t i = 0; i < count / width; i++)
+          for (size_t j = 0; j < width; j++)
+            dst[i * width + j] =
+                ptr[i * v.strides[rank - 2] + j * v.strides[rank - 1]];
+      }
+      ctx.pack_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         std::chrono::steady_clock::now() - start)
+                         .count();
+      gemm({left, right, c + b * rows * cols, rows, cols, k, tr, scale},
+           avx2() && std::min({rows, cols, k}) >= 8 ? 5 : 2);
+    }
+    break;
+  }
   case Op::Gemm: {
     Gemm g{a,
            in[1].as<float>(),
@@ -53,7 +85,8 @@ Status CpuBackend::execute(const Node &node, Span<const TensorView> in,
     relu(a, c, n);
     break;
   case Op::Contiguous:
-    std::copy_n(a, n, c);
+    for (size_t i = 0; i < n; i++)
+      c[i] = a[offset(i, in[0].shape, in[0].strides)];
     break;
   default:
     return {Code::UnsupportedOp, "unknown CPU op"};
