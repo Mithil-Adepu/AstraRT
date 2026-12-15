@@ -22,3 +22,13 @@ jobs:
       - run: cmake --preset release -DASTRA_PYTHON=ON -DBUILD_TESTING=OFF
       - run: cmake --build --preset release -j2 --target _astrart
       - run: PYTHONPATH=python:build/release pytest tests/py
+  tsan:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      OMP_THREAD_LIMIT: 1
+      OMP_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake --preset tsan && cmake --build --preset tsan -j2
+      - run: ctest --test-dir build/tsan --output-on-failure

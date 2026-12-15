@@ -1,4 +1,5 @@
 #include "astra/ops/gemm.h"
+#include <omp.h>
 #include <string_view>
 namespace astra {
 void blocked(const Gemm &, int);
@@ -13,6 +14,21 @@ bool avx2() {
 #endif
 }
 void gemm(const Gemm &g, int version) {
+  if (version == 6) {
+    ASTRA_ASSERT(g.threads > 0);
+    size_t mc = g.tile.mc;
+    ASTRA_ASSERT(mc > 0);
+#pragma omp parallel for schedule(static)                                      \
+    num_threads(g.threads) if (g.threads > 1 && !omp_in_parallel())
+    for (size_t i = 0; i < g.m; i += mc) {
+      Gemm part = g;
+      part.a += i * g.k;
+      part.c += i * g.n;
+      part.m = std::min(mc, g.m - i);
+      blocked(part, 5);
+    }
+    return;
+  }
   if (version >= 3 && version <= 5)
     return blocked(g, version);
   ASTRA_ASSERT(version == 1 || version == 2);

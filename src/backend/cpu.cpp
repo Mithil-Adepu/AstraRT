@@ -2,7 +2,7 @@
 #include "astra/ops/ops.h"
 namespace astra {
 Status CpuBackend::execute(const Node &node, Span<const TensorView> in,
-                           Span<MutTensorView> out, ExecCtx &) {
+                           Span<MutTensorView> out, ExecCtx &ctx) {
   auto a = in[0].as<float>();
   auto c = out[0].as<float>();
   auto n = numel(out[0].shape).value();
@@ -19,6 +19,11 @@ Status CpuBackend::execute(const Node &node, Span<const TensorView> in,
     g.bias = in.size() == 3 ? in[2].as<float>() : nullptr;
     g.act = node.epi.act;
     g.approx = node.epi.approx;
+    g.threads = ctx.threads;
+    if (ctx.threads > 1) {
+      gemm(g, 6);
+      break;
+    }
     gemm(g, avx2() && std::min({g.m, g.n, g.k}) >= 8 ? 5 : 2);
     break;
   }
