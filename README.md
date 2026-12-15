@@ -5,23 +5,87 @@ studies how buffer lifetimes, cache locality and kernel selection affect
 inference latency. See [the specification](ASTRART_SPEC.md) and
 [engineering log](docs/DESIGN_DECISIONS.md).
 
-## Build on Linux
+[Architecture](docs/ARCHITECTURE.md) · [Memory](docs/MEMORY_DESIGN.md) · [Benchmark report](docs/BENCHMARKS.md) · [Methodology](docs/METHODOLOGY.md)
 
-Install GCC with OpenMP, CMake 3.20+, Ninja, Git and Python 3.9+.
-GoogleTest is fetched at configure time. From the repository root run
-
-```sh
-for preset in release asan-ubsan; do
-  cmake --preset "$preset"
-  cmake --build --preset "$preset" -j2
-  ctest --test-dir "build/$preset" --output-on-failure
-done
-python3 tools/hwchar/run.py build/release/hwchar > local-hw.json
-build/release/gemm_bench > local-gemm.csv
+```mermaid
+flowchart LR
+  A[PyTorch FX] --> B[Graph JSON and aligned weights]
+  B --> C[Validate and optimize]
+  C --> D[Plan arena and scratch]
+  D --> E[Run CPU kernels]
+  E --> F[Outputs and optional trace]
 ```
 
-Use [the measurement protocol](docs/METHODOLOGY.md) before drawing conclusions.
-A VM's exposed CPU topology can exceed its scheduling quota.
+## Run the demo
+
+Use Linux x86-64 with GCC, OpenMP, Python development headers, zlib
+development headers, Git, Make, CMake 3.20+ and Ninja. The tested setup
+uses Python 3.12 and GCC 14. CMake fetches GoogleTest, nlohmann_json and
+pybind11 from tagged releases. Allow network access on first configure.
+
+```sh
+git clone https://github.com/Mithil-Adepu/AstraRT.git
+cd AstraRT
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt cmake ninja
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+make test
+export PYTHONPATH="$PWD/python:$PWD/build/release"
+python python/demo.py mlp
+python python/demo.py transformer
+```
+
+The demos check against torch, then write graph.json, weights.bin,
+trace.json and activations.npz under `build/demo/<model>/`. Use `unit`
+for the small attention configuration. The runtime can also load an
+exported graph in a process without torch.
+
+```python
+import numpy as np
+from astrart import Runtime
+
+runtime = Runtime.load("build/demo/mlp", fuse=True, prepack=True)
+output = runtime.run(np.ones((8, 64), dtype=np.float32))
+print(output.shape, runtime.native.stats())
+```
+
+## Test and measure
+
+```sh
+make sanitize
+make bench
+make baseline  # optional long V1/V2 sweep through 2048
+cmake --preset tsan && cmake --build --preset tsan -j2
+OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=1 ASTRA_FIXTURES="$PWD/build/fixtures" ctest --test-dir build/tsan --output-on-failure
+```
+
+For C++ only, configure a fresh checkout with `cmake --preset release`,
+build with `cmake --build --preset release -j2` and run
+`ctest --test-dir build/release --output-on-failure`. Exported fixture
+checks need `make test`. The benchmark sweep assumes AVX2. It writes to
+`build/results` and preserves the committed measurements. Select an
+individual kernel with `build/release/gemm_bench 6 512 2` for V6, N=512,
+two threads. Use `ASTRA_FORCE_ISA=scalar` for portable kernels.
+
+## What the measurements show
+
+On the recorded Xeon VM, the fused and prepacked batch-8 MLP used a
+4096-byte activation arena. Its median time was 4.29 µs versus 10.89 µs
+for PyTorch CPU. The transformer took 9.30 ms versus 5.32 ms for PyTorch.
+MLP tail timings varied sharply. See the [raw data](docs/results) before
+extrapolating.
+
+![GEMM roofline](docs/roofline.png)
+
+## Scope and limitations
+
+Fixed positive shapes of rank 1–4, contiguous float32 external arrays,
+one executor per caller and an explicit operator whitelist. The Python
+wrapper makes strided input contiguous. Native callers can opt into staging.
+Training, dynamic sequence lengths, GPU execution and general PyTorch model
+coverage are outside v1. CPU tuning reflects a shared VM with a two-CPU
+quota. Extra threads and packing can slow small inputs.
 
 ## Delivery plan
 

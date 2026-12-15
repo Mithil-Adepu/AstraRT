@@ -35,3 +35,28 @@ Extend each in lockstep for normalization, activation and attention. Validate
 unit and benchmark configurations, capture per-node timings and activations,
 then run E7. No new runtime dependencies. Keep per-call strided matrix
 packing in planned scratch and account for its cost separately.
+
+## 2026-12-15 · Review outcomes and deviations
+
+| Proposal | Challenge | Implementation |
+|---|---|---|
+| Owning tensor objects and two buffers | Branches and views outlive a simple chain | Non-owning views and lifetime-based offsets |
+| General GEMM beta | Reads uninitialized output | Reject nonzero beta, retain partial sums in bounded tiles |
+| Silent layout conversions | Hidden memory traffic | Explicit Contiguous nodes and strided MatMul gathering |
+| Fusion by annotation | Leaves stale SSA producers | Rewrite output IDs, compact tensors and revalidate |
+| Global native flags | Can execute unavailable instructions | Isolate AVX2 and fall back to portable code |
+| Assume packing wins | V4 lagged V2 throughout E1 | Leave V3/V4 selectable, dispatch V5 by measured AVX2 geometry |
+| Thread scaling from core count | VM quota and noisy tails | Single-thread default, V6 opt-in |
+| Unconditional prepack and fusion | Batch 1 did not improve | Expose both flags, enable in the demo and E7 |
+| Pool for static activations | Lifetimes known before inference | Arena for execution, address-ordered first-fit pool for the comparison |
+
+The pool uses ordered gaps instead of separate size classes. The packed B
+layout stores full K strips per column panel. PackSpec.NR denotes this
+panel width, distinct from the register tile width. MatMul scratch dimensions
+are resolved by the executor, where tensor shapes are available, and merged
+with the backend requirement. The CPU backend switches on the op enum.
+The profiler attaches an event to each scope to avoid global mutable state.
+The optimizer and diagnostics use the Python loader as the orchestration
+layer. Names and includes are consolidated around module boundaries.
+The TSan job is advisory because the GNU OpenMP runtime is uninstrumented.
+It runs with a one-thread limit, so it does not certify parallel race freedom.
