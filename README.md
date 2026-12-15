@@ -1,6 +1,6 @@
 # AstraRT
 
-A C++17 CPU inference runtime for fixed-shape float32 graphs. The project
+A C++17 CPU inference runtime for fixed-shape float32 graphs and GPT generation. The project
 studies how buffer lifetimes, cache locality and kernel selection affect
 inference latency. See [the specification](ASTRART_SPEC.md) and
 [engineering log](docs/DESIGN_DECISIONS.md).
@@ -75,6 +75,16 @@ Run `make bench-paged` for the [mixed-length and full-context comparison](docs/B
 Eight mixed-length sequences fit in 512 KiB of KV storage versus 1 MiB
 with v2A. Full contexts needed the same memory and paging added latency.
 
+## v3 · Projection precision
+
+Pass `--precision fp16`, `bf16` or `int8` to the v2A generator. Both GPT
+cache layouts convert projection weights on load and accumulate in FP32.
+FP32 remains the default. In the larger benchmark, INT8 gave the fastest
+median decode and FP32 gave the fastest prefill.
+
+See the [precision guide](docs/V3.md) for Python examples and evaluation.
+Run `make bench-precision` to repeat the [measurements](docs/BENCHMARKS.md#v3-projection-precision).
+
 ## Test and measure
 
 ```sh
@@ -123,7 +133,7 @@ quota. Extra threads and packing can slow small inputs.
 | v1 M5 | Attention → transformer → trace → report | Per-layer and end-to-end comparisons |
 | v2A | Prefill and decode → bucket checks → sampling | [Logits, tokens/s and roofline](docs/V2A.md) |
 | v2B | Paged KV → reclamation | [Ownership and fragmentation](docs/V2B.md) |
-| v3 | Mixed precision → quantization → error analysis | Accuracy and measured decode cost |
+| v3 | Mixed precision → quantization → error analysis | [Logit error and measured decode cost](docs/BENCHMARKS.md#v3-projection-precision) |
 | v4 | Scheduling → batching → concurrency tests | Tail latency and race checks |
 | v5 | Emulation → calibration → placement experiments | Held-out prediction error and emulated timings |
 
