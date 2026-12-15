@@ -1,5 +1,6 @@
 #include "astra/ops/projection.h"
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 namespace astra {
 namespace {
@@ -46,6 +47,24 @@ Projection::Projection(std::vector<float> w, size_t k, size_t n, Precision mode)
     full_ = std::move(w);
     return;
   }
+  if (mode == Precision::INT8) {
+    scales_.resize(n);
+    for (size_t i = 0; i < w.size(); ++i)
+      scales_[i % n] = std::max(scales_[i % n], std::abs(w[i]));
+    for (auto &a : scales_) {
+      a = a == 0
+              ? 1.f
+              : std::max(a / 127.f, std::numeric_limits<float>::denorm_min());
+      if (!std::isfinite(a * 127.f))
+        throw std::invalid_argument("INT8 scale overflow");
+    }
+    codes_.resize(w.size());
+    for (size_t i = 0; i < w.size(); ++i) {
+      float q = std::round(w[i] / scales_[i % n]);
+      codes_[i] = static_cast<int8_t>(std::clamp(q, -127.f, 127.f));
+    }
+    return;
+  }
   if (mode != Precision::FP16 && mode != Precision::BF16)
     throw std::invalid_argument("unsupported precision");
   half_.reserve(w.size());
@@ -62,12 +81,15 @@ Projection::Projection(std::vector<float> w, size_t k, size_t n, Precision mode)
   }
 }
 size_t Projection::storage_bytes() const {
-  return 4 * full_.size() + 2 * half_.size();
+  return 4 * full_.size() + 2 * half_.size() + codes_.size() +
+         4 * scales_.size();
 }
 float Projection::weight(size_t i) const {
   ASTRA_ASSERT(i < k_ * n_);
   if (mode_ == Precision::FP32)
     return full_[i];
+  if (mode_ == Precision::INT8)
+    return codes_[i] * scales_[i % n_];
   return mode_ == Precision::FP16 ? widen(half_[i])
                                   : bits<float>(uint32_t(half_[i]) << 16);
 }

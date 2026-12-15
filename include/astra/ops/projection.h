@@ -5,7 +5,8 @@ enum class Precision { FP32, FP16, BF16, INT8 };
 class Projection {
   size_t k_, n_;
   Precision mode_;
-  std::vector<float> full_;
+  std::vector<float> full_, scales_;
+  std::vector<int8_t> codes_;
   std::vector<uint16_t> half_;
 
 public:

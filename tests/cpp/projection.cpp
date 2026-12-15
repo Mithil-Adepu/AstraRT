@@ -28,3 +28,16 @@ TEST(Projection, FloatAccumulation) {
     EXPECT_EQ(y[0], 0x1p-12f);
   }
 }
+TEST(Projection, ChannelScale) {
+  Projection p({0, .001f, -127, 0, -.0005f, 3.7f}, 2, 3, Precision::INT8);
+  EXPECT_EQ(p.storage_bytes(), 18u);
+  EXPECT_EQ(p.weight(0), 0);
+  EXPECT_NEAR(p.weight(1), .001, 1e-9);
+  EXPECT_EQ(p.weight(2), -127);
+  EXPECT_NEAR(p.weight(4), -.0005, .000004);
+  EXPECT_EQ(p.weight(5), 4);
+  float x[] = {2, -1}, y[3];
+  p.apply(x, y, 1);
+  EXPECT_EQ(y[0], 0);
+  EXPECT_EQ(y[2], -258);
+}
