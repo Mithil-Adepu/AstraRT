@@ -22,7 +22,7 @@ private:
   std::unique_ptr<IBackend> cpu_;
   ExecOpts opts_;
   std::vector<TensorView> slots_;
-  std::vector<Block> buffers_;
+  Block arena_{nullptr, std::free};
   Graph g_;
   WeightStore w_;
   Plan p_; /* arena block, staging buffers */

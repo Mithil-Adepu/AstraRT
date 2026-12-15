@@ -10,18 +10,28 @@ Result<Executor> Executor::create(Graph &&g, WeightStore &&w, Plan &&p,
       return R::err(status);
     if (!cpu || opts.threads < 1)
       return R::err({Code::BadFormat, "invalid execution settings"});
+    ScratchReq req;
+    for (auto &node : g.nodes)
+      req.per_node.push_back(cpu->scratch_bytes(node));
+    if (p.handle.empty()) {
+      auto result = plan_memory(g, {}, req);
+      if (!result.ok())
+        return R::err(result.status());
+      p = result.take();
+    }
+    auto check = check_plan(g, p, req);
+    if (!check.ok())
+      return R::err(check);
     Executor e;
+    e.arena_ = block(p.arena_bytes);
+    if (p.arena_bytes && !e.arena_)
+      return R::err({Code::OOM, "arena"});
     for (auto &t : g.tensors) {
       const void *ptr = nullptr;
       if (t.kind == Kind::Weight)
         ptr = w.get(t.id);
-      if (t.kind == Kind::Activation) {
-        auto b = block(bytes(t.shape).value());
-        if (!b)
-          return R::err({Code::OOM, "activation"});
-        ptr = b.get();
-        e.buffers_.push_back(std::move(b));
-      }
+      if (!p.handle[t.id].space)
+        ptr = static_cast<char *>(e.arena_.get()) + p.handle[t.id].offset;
       e.slots_.push_back({t.id, ptr, t.shape, contiguous(t.shape)});
     }
     e.g_ = std::move(g);
@@ -54,7 +64,11 @@ Status Executor::run(Span<const TensorView> inputs,
     slots_[g_.inputs[i]].data = inputs[i].data;
   for (size_t i = 0; i < outputs.size(); ++i)
     slots_[g_.outputs[i]].data = outputs[i].data;
-  ExecCtx ctx{opts_.threads};
+  ExecCtx ctx{opts_.threads,
+              p_.scratch_bytes
+                  ? static_cast<char *>(arena_.get()) + p_.scratch_offset
+                  : nullptr,
+              p_.scratch_bytes};
   Status s;
   for (auto &node : g_.nodes) {
     auto &slot = slots_[node.out[0]];
