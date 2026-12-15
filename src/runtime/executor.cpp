@@ -1,0 +1,83 @@
+#include "astra/runtime/executor.h"
+namespace astra {
+Result<Executor> Executor::create(Graph &&g, WeightStore &&w, Plan &&p,
+                                  std::unique_ptr<IBackend> cpu,
+                                  ExecOpts opts) {
+  using R = Result<Executor>;
+  try {
+    auto status = infer_shapes(g);
+    if (!status.ok())
+      return R::err(status);
+    if (!cpu || opts.threads < 1)
+      return R::err({Code::BadFormat, "invalid execution settings"});
+    Executor e;
+    for (auto &t : g.tensors) {
+      const void *ptr = nullptr;
+      if (t.kind == Kind::Weight)
+        ptr = w.get(t.id);
+      if (t.kind == Kind::Activation) {
+        auto b = block(bytes(t.shape).value());
+        if (!b)
+          return R::err({Code::OOM, "activation"});
+        ptr = b.get();
+        e.buffers_.push_back(std::move(b));
+      }
+      e.slots_.push_back({t.id, ptr, t.shape, contiguous(t.shape)});
+    }
+    e.g_ = std::move(g);
+    e.w_ = std::move(w);
+    e.p_ = std::move(p);
+    e.cpu_ = std::move(cpu);
+    e.opts_ = opts;
+    return R::ok(std::move(e));
+  } catch (const std::bad_alloc &) {
+    return R::err({Code::OOM, "executor"});
+  } catch (const std::exception &e) {
+    return R::err({Code::BadFormat, e.what()});
+  }
+}
+Status Executor::run(Span<const TensorView> inputs,
+                     Span<MutTensorView> outputs) {
+  if (inputs.size() != g_.inputs.size() || outputs.size() != g_.outputs.size())
+    return {Code::ShapeMismatch, "external arity"};
+  auto valid = [&](const auto &v, int id) {
+    return v.data && v.dt == DType::F32 && v.shape == slots_[id].shape &&
+           is_contiguous(v.shape, v.strides);
+  };
+  for (size_t i = 0; i < inputs.size(); ++i)
+    if (!valid(inputs[i], g_.inputs[i]))
+      return {Code::UnsupportedOp, "input shape or strides"};
+  for (size_t i = 0; i < outputs.size(); ++i)
+    if (!valid(outputs[i], g_.outputs[i]))
+      return {Code::UnsupportedOp, "output shape or strides"};
+  for (size_t i = 0; i < inputs.size(); ++i)
+    slots_[g_.inputs[i]].data = inputs[i].data;
+  for (size_t i = 0; i < outputs.size(); ++i)
+    slots_[g_.outputs[i]].data = outputs[i].data;
+  ExecCtx ctx{opts_.threads};
+  Status s;
+  for (auto &node : g_.nodes) {
+    auto &slot = slots_[node.out[0]];
+    if (view(node.op)) {
+      slot.data = slots_[node.in[0]].data;
+      continue;
+    }
+    TensorView args[3];
+    for (size_t i = 0; i < node.in.size(); i++)
+      args[i] = slots_[node.in[i]];
+    MutTensorView dst{slot.id, const_cast<void *>(slot.data), slot.shape,
+                      slot.strides};
+    s = cpu_->execute(node, {args, node.in.size()}, {&dst, 1}, ctx);
+    if (!s.ok())
+      break;
+  }
+  for (int id : g_.inputs)
+    slots_[id].data = nullptr;
+  for (int id : g_.outputs)
+    slots_[id].data = nullptr;
+  for (auto &node : g_.nodes)
+    if (view(node.op))
+      slots_[node.out[0]].data = nullptr;
+  return s;
+}
+} // namespace astra
