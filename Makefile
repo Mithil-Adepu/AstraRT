@@ -42,3 +42,7 @@ bench-gpt: build
 .PHONY: bench-paged
 bench-paged: build
 	python bench/paged.py
+
+.PHONY: bench-precision
+bench-precision: build
+	python bench/precision.py
