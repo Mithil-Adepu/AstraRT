@@ -1,0 +1,89 @@
+import numpy as np
+import pytest
+import torch
+from astrart_export.gpt import export_gpt
+from astrart_gpt import load, load_paged
+from models.gpt import GPT
+
+
+@pytest.fixture
+def checkpoint(tmp_path):
+    torch.set_num_threads(1)
+    torch.manual_seed(123)
+    model = GPT(context=67, width=48, heads=4, layers=2).eval()
+    path = tmp_path / "weights"
+    export_gpt(model, path)
+    return model, path
+
+
+@pytest.mark.parametrize("span", [1, 7, 16, 33, 67])
+@torch.inference_mode()
+def test_recycled_pages(checkpoint, span):
+    model, path = checkpoint
+    pool = load_paged(path, block_tokens=span, blocks=3 * ((67 + span - 1) // span))
+    baseline = load(path)
+    initial = pool.stats()
+    live = {}
+
+    def verify(ids, logits):
+        reference = model(torch.tensor(ids), torch.arange(len(ids)))[-1].numpy()
+        for expected in (reference, baseline.prefill(ids)):
+            np.testing.assert_allclose(logits, expected, atol=1e-5, rtol=1e-4)
+        assert pool.check()
+        stats = pool.stats()
+        tokens = sum(map(len, live.values()))
+        assert stats["tokens"] == tokens
+        assert (stats["blocks"] - stats["free_blocks"]) * span == tokens + stats[
+            "tail_tokens"
+        ]
+
+    def start(ids):
+        handle, out = pool.create(ids, pad=255)
+        live[handle] = ids
+        verify(ids, out)
+        return handle
+
+    a = start([1, 2, 3])
+    b = start(list(range(21)))
+    c = start([5, 9, 23, 1, 0])
+    for i in range(62):
+        if i == 10:
+            pool.free(b)
+            del live[b]
+            old = b
+            b = start([41, 9])
+            with pytest.raises(ValueError):
+                pool.append(old, 3)
+            with pytest.raises(ValueError):
+                pool.free(old)
+        for handle in (a, b, c):
+            token = (handle * 13 + i) % 256
+            live[handle].append(token)
+            verify(live[handle], pool.append(handle, token))
+    with pytest.raises(ValueError):
+        pool.append(c, 0)
+    for handle in live:
+        pool.free(handle)
+    assert pool.stats() == initial and pool.check()
+
+
+def test_failed_growth_can_retry(checkpoint):
+    _, path = checkpoint
+    pool = load_paged(path, block_tokens=4, blocks=2)
+    a, _ = pool.create([1, 2, 3, 4])
+    b, _ = pool.create([6])
+    before = pool.stats()
+    with pytest.raises(MemoryError):
+        pool.append(a, 5)
+    with pytest.raises(MemoryError):
+        pool.create([7])
+    with pytest.raises(ValueError):
+        pool.append(b, -1)
+    with pytest.raises(ValueError):
+        pool.create([])
+    assert pool.stats() == before
+    pool.free(b)
+    np.testing.assert_allclose(
+        pool.append(a, 5), load(path).prefill([1, 2, 3, 4, 5]), atol=1e-5, rtol=1e-4
+    )
+    assert pool.check()

@@ -1,12 +1,12 @@
-#include "astra/gpt/decoder.h"
+#include "astra/gpt/paged.h"
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 namespace py = pybind11;
 using namespace astra;
 using namespace astra::gpt;
 
-static Decoder load(std::array<size_t, 6> config, py::object archive,
-                    std::vector<size_t> buckets) {
+static std::pair<Config, Weights> checkpoint(std::array<size_t, 6> config,
+                                             py::object archive) {
   auto [version, t, d, h, l, v] = config;
   if (version != 2)
     throw py::value_error("unsupported GPT checkpoint");
@@ -26,12 +26,67 @@ static Decoder load(std::array<size_t, 6> config, py::object archive,
     auto data = static_cast<const float *>(a.data());
     w.emplace(key, Parameter{shape, {data, data + a.size()}});
   }
-  auto dec = Decoder::create({t, d, h, l, v}, std::move(w), std::move(buckets));
+  return {Config{t, d, h, l, v}, std::move(w)};
+}
+static void check(const Status &s) {
+  if (s.ok())
+    return;
+  if (s.code == Code::OOM) {
+    PyErr_SetString(PyExc_MemoryError, s.msg.c_str());
+    throw py::error_already_set();
+  }
+  throw py::value_error(s.msg);
+}
+static Decoder load(std::array<size_t, 6> config, py::object archive,
+                    std::vector<size_t> buckets) {
+  auto [cfg, w] = checkpoint(config, archive);
+  auto dec = Decoder::create(cfg, std::move(w), std::move(buckets));
   if (!dec.ok())
     throw py::value_error(dec.status().msg);
   return dec.take();
 }
 PYBIND11_MODULE(_astra_gpt, m) {
+  py::class_<PagedDecoder>(m, "PagedDecoder")
+      .def_static("load",
+                  [](std::array<size_t, 6> config, py::object archive,
+                     std::vector<size_t> buckets, size_t span, size_t count) {
+                    auto [cfg, w] = checkpoint(config, archive);
+                    auto d = PagedDecoder::create(
+                        cfg, std::move(w), std::move(buckets), span, count);
+                    check(d.status());
+                    return d.take();
+                  })
+      .def(
+          "create",
+          [](PagedDecoder &d, const std::vector<int> &prompt, int pad) {
+            py::array_t<float> out(d.vocab());
+            auto id = d.start(prompt, {out.mutable_data(), d.vocab()}, pad);
+            check(id.status());
+            return py::make_tuple(id.value(), out);
+          },
+          py::arg("prompt"), py::arg("pad") = 0)
+      .def("append",
+           [](PagedDecoder &d, SequenceId id, int token) {
+             py::array_t<float> out(d.vocab());
+             check(d.append(id, token, {out.mutable_data(), d.vocab()}));
+             return out;
+           })
+      .def("free", [](PagedDecoder &d, SequenceId id) { check(d.release(id)); })
+      .def("check", &PagedDecoder::consistent)
+      .def("stats", [](PagedDecoder &d) {
+        auto s = d.stats();
+        auto &p = s.pool;
+        py::dict r;
+        r["blocks"] = p.blocks;
+        r["block_tokens"] = p.block_tokens;
+        r["free_blocks"] = p.free_blocks;
+        r["active"] = p.active;
+        r["tokens"] = p.tokens;
+        r["tail_tokens"] = p.tail_tokens;
+        r["kv_bytes"] = s.kv_bytes;
+        r["workspace_bytes"] = s.workspace_bytes;
+        return r;
+      });
   py::class_<Decoder>(m, "Decoder")
       .def_static("load", &load)
       .def("reset", &Decoder::reset)

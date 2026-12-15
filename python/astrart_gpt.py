@@ -1,10 +1,23 @@
-"""Torch-free GPT inference for a single sequence."""
+"""Torch-free GPT inference with contiguous or paged KV storage."""
 
 import numpy as np
-from _astra_gpt import Decoder
+from _astra_gpt import Decoder, PagedDecoder
 
 
 def load(path, buckets=None):
+    return _load(path, buckets, Decoder.load)
+
+
+def load_paged(path, *, blocks, block_tokens=16, buckets=None):
+    """One fixed pool for independently advancing sequences."""
+    if any(
+        not isinstance(x, (int, np.integer)) or x < 1 for x in (blocks, block_tokens)
+    ):
+        raise ValueError("positive integer block count and size required")
+    return _load(path, buckets, PagedDecoder.load, block_tokens, blocks)
+
+
+def _load(path, buckets, loader, *options):
     with np.load(path, allow_pickle=False) as archive:
         if "config" not in archive.files:
             raise ValueError("missing GPT configuration")
@@ -23,7 +36,7 @@ def load(path, buckets=None):
             raise ValueError(
                 "bucket sizes must be positive integers within the context"
             )
-        return Decoder.load(config.tolist(), archive, buckets)
+        return loader(config.tolist(), archive, buckets, *options)
 
 
 def byte_tokenizer():
