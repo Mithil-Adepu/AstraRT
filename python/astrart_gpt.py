@@ -15,3 +15,49 @@ def load(path, buckets=None):
                 2**i for i in range(3, limit.bit_length()) if 2**i < limit
             ] + [limit]
         return Decoder.load(config.tolist(), archive, buckets)
+
+
+def byte_tokenizer():
+    """Stable 256-token UTF-8 byte vocabulary with no network downloads."""
+    from tokenizers import Tokenizer, models, pre_tokenizers, decoders
+
+    alphabet = sorted(pre_tokenizers.ByteLevel.alphabet())
+    tokenizer = Tokenizer(models.BPE({ch: i for i, ch in enumerate(alphabet)}, []))
+    tokenizer.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+    tokenizer.decoder = decoders.ByteLevel()
+    return tokenizer
+
+
+def sample(logits, *, temperature=0.0, top_k=0, rng=None):
+    """Zero temperature is greedy. Zero top_k uses all logits."""
+    x = np.asarray(logits, dtype=np.float64)
+    if x.ndim != 1 or not x.size or not np.all(np.isfinite(x)):
+        raise ValueError("expected a finite logit vector")
+    if not isinstance(top_k, (int, np.integer)) or not 0 <= top_k <= x.size:
+        raise ValueError("invalid top_k")
+    if not np.isfinite(temperature) or temperature < 0:
+        raise ValueError("invalid temperature")
+    if temperature == 0 or top_k == 1:
+        return int(np.argmax(x))
+    indices = np.argsort(-x, kind="stable")[: top_k or x.size]
+    with np.errstate(over="ignore"):
+        probs = np.exp((x[indices] - x[indices[0]]) / temperature)
+    if rng is None:
+        rng = np.random.default_rng()
+    return int(rng.choice(indices, p=probs / probs.sum()))
+
+
+def generate(engine, prompt, steps, *, seed=42, temperature=0.0, top_k=0):
+    if steps < 0:
+        raise ValueError("negative token count")
+    if not steps:
+        return []
+    rng = np.random.default_rng(seed)
+    logits = engine.prefill(prompt)
+    result = []
+    for i in range(steps):
+        token = sample(logits, temperature=temperature, top_k=top_k, rng=rng)
+        result.append(token)
+        if i + 1 < steps:
+            logits = engine.decode(token)
+    return result

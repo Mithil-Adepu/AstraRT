@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install numpy pytest && pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install numpy pytest tokenizers && pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: cmake --preset release -DASTRA_PYTHON=ON -DBUILD_TESTING=OFF
       - run: cmake --build --preset release -j2 --target _astrart _astra_gpt
       - run: PYTHONPATH=python python bench/fixtures.py build/fixtures

@@ -67,3 +67,33 @@ def test_bad_checkpoint(tmp_path):
     np.savez(path, config=[2, 8, 4, 2, 1, 8], wrong=np.zeros(3))
     with pytest.raises(ValueError):
         load(path)
+
+
+from astrart_gpt import byte_tokenizer, generate, sample
+
+
+def test_sampling():
+    x = [1000, 999, 990, -8]
+    assert sample(x) == 0
+    rng = np.random.default_rng(45)
+    assert {sample(x, temperature=2, top_k=2, rng=rng) for _ in range(100)} == {0, 1}
+    for kwargs in [dict(temperature=-1), dict(top_k=5), dict(temperature=float("nan"))]:
+        with pytest.raises(ValueError):
+            sample(x, **kwargs)
+
+
+def test_generation(tmp_path):
+    tok = byte_tokenizer()
+    text = "Astra ✓ नमस्ते"
+    ids = tok.encode(text).ids
+    assert tok.decode(ids) == text
+    assert len(ids) == len(text.encode())
+    path = tmp_path / "tiny"
+    export_gpt(GPT(), path)
+    engine = load(path)
+
+    def run():
+        return generate(engine, ids, 12, temperature=0.9, top_k=5, seed=17)
+
+    a = run()
+    assert len(a) == 12 and run() == a
