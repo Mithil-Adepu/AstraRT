@@ -27,7 +27,7 @@ TRAIN = [
 TEST = {
     "small": (24, [64, 96, 96, 32]),
     "narrow": (96, [64, 192, 128, 64]),
-    "wide": (128, [384, 768, 768, 384]),
+    "wide": (128, [384, 704, 704, 384]),
     "bottleneck": (192, [512, 64, 64, 512]),
     "mixed": (256, [16, 32, 48, 640, 640, 48, 32, 16]),
     "deep": (256, [384, 512, 384, 512, 384, 512, 384]),
@@ -128,7 +128,17 @@ def plot(folder):
     fig.savefig(folder / "placement.png", dpi=150)
 
 
+def validate_split():
+    held_out = {
+        (m, k, n) for m, widths in TEST.values() for k, n in zip(widths, widths[1:])
+    }
+    overlap = held_out.intersection(TRAIN)
+    if overlap:
+        raise ValueError(f"calibration overlap {sorted(overlap)}")
+
+
 def run(folder, tmp):
+    validate_split()
     torch.manual_seed(42)
     torch.set_num_threads(1)
     folder.mkdir(parents=True, exist_ok=True)
