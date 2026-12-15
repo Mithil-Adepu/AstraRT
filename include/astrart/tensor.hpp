@@ -7,6 +7,8 @@ std::size_t elements(const Shape &shape);
 
 // Owning, contiguous, row-major float32 storage.
 class Tensor {
+  friend class Workspace;
+
 public:
   explicit Tensor(Shape shape);
   const Shape &shape() const noexcept { return shape_; }
