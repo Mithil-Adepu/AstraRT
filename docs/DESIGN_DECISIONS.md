@@ -28,3 +28,10 @@ The M3 executor allocates per activation. Keep a comparison path, plan
 inclusive lifetimes, verify with reverse liveness, then add prepacking,
 SSA fusion and an OpenMP sweep. Use existing zlib, pybind and OpenMP.
 Allow in-place writes only on exclusive non-view activation chains.
+
+## 2026-12-15 · M5
+Reviewed graph shape checks, CPU dispatch, FX lowering and runtime storage.
+Extend each in lockstep for normalization, activation and attention. Validate
+unit and benchmark configurations, capture per-node timings and activations,
+then run E7. No new runtime dependencies. Keep per-call strided matrix
+packing in planned scratch and account for its cost separately.

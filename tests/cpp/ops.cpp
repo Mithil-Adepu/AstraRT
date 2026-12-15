@@ -49,3 +49,12 @@ TEST(Ops, Panels) {
     }
   }
 }
+TEST(Ops, StableRows) {
+  float x[] = {10000, 10000}, y[2], gamma[] = {1, 1}, bias[] = {3, 4};
+  softmax(x, y, 2);
+  EXPECT_EQ(y[0], .5f);
+  layernorm(x, gamma, bias, y, 2, 1e-5);
+  EXPECT_EQ(y[1], 4);
+  EXPECT_NEAR(gelu(1, 0), .841345, 1e-6);
+  EXPECT_NEAR(gelu(1, 1), .841192, 1e-6);
+}

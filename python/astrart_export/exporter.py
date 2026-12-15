@@ -83,6 +83,38 @@ class Writer:
         if not node.args or node.args[0] not in ids:
             raise ValueError(f"unsupported op {target}")
         x = ids[node.args[0]]
+        if target == F.gelu or isinstance(target, nn.GELU):
+            approx = getattr(
+                target, "approximate", node.kwargs.get("approximate", "none")
+            )
+            return self.emit("Gelu", [x], shape, approx={"none": 0, "tanh": 1}[approx])
+        if target in (F.softmax, torch.softmax) or isinstance(target, nn.Softmax):
+            axis = getattr(
+                target,
+                "dim",
+                node.kwargs.get("dim", node.args[1] if len(node.args) > 1 else None),
+            )
+            if axis not in (-1, len(shape) - 1):
+                raise ValueError("softmax requires last axis")
+            return self.emit("Softmax", [x], shape, axis=-1)
+        if isinstance(target, nn.LayerNorm):
+            if (
+                len(target.normalized_shape) != 1
+                or target.weight is None
+                or target.bias is None
+            ):
+                raise ValueError("unsupported LayerNorm")
+            return self.emit(
+                "LayerNorm",
+                [
+                    x,
+                    self.weight(node.name + ".weight", target.weight),
+                    self.weight(node.name + ".bias", target.bias),
+                ],
+                shape,
+                axis=-1,
+                eps=float(target.eps),
+            )
         if isinstance(target, nn.Linear):
             flat = [self.shape(x)[0], target.in_features]
             if len(shape) != 2:

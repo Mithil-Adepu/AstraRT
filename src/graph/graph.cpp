@@ -90,6 +90,32 @@ Status infer_shapes(Graph &g) {
           return unsupported;
         break;
       }
+      case Op::Gelu: {
+        if (n.in.size() != 1 || a.size() != 1)
+          return bad;
+        auto approx = std::get<int64_t>(a.at("approx"));
+        if (approx != 0 && approx != 1)
+          return bad;
+        break;
+      }
+      case Op::LayerNorm:
+      case Op::Softmax: {
+        bool ln = n.op == Op::LayerNorm;
+        if (n.in.size() != (ln ? 3u : 1u) || a.size() != (ln ? 2u : 1u))
+          return bad;
+        auto axis = std::get<int64_t>(a.at("axis"));
+        if (axis != -1 && axis != int64_t(rank) - 1)
+          return unsupported;
+        if (ln) {
+          double eps = std::get<double>(a.at("eps"));
+          if (!(eps > 0 && std::isfinite(eps)))
+            return bad;
+          if (input(1).shape != Shape{x.back()} ||
+              input(2).shape != Shape{x.back()})
+            return mismatch;
+        }
+        break;
+      }
       case Op::Relu:
       case Op::Contiguous:
         if (n.in.size() != 1 || !a.empty())

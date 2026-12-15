@@ -111,3 +111,19 @@ def test_fold(tmp_path):
     np.testing.assert_allclose(
         rt.run(x.numpy()), model(x).detach().numpy(), atol=1e-5, rtol=1e-4
     )
+
+
+@pytest.mark.parametrize(
+    "layer",
+    [nn.LayerNorm(32), nn.GELU(), nn.GELU(approximate="tanh"), nn.Softmax(dim=-1)],
+)
+def test_rows(layer, tmp_path):
+    x = torch.randn(1, 8, 32)
+    model = nn.Sequential(layer)
+    export(model, x, tmp_path)
+    np.testing.assert_allclose(
+        Runtime.load(tmp_path).run(x.numpy()),
+        model(x).detach().numpy(),
+        atol=1e-5,
+        rtol=1e-4,
+    )

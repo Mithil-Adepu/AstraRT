@@ -31,6 +31,24 @@ Status CpuBackend::execute(const Node &node, Span<const TensorView> in,
   case Op::Add:
     add(a, in[1].as<float>(), c, n, numel(in[1].shape).value());
     break;
+  case Op::Gelu: {
+    int approx = std::get<int64_t>(node.attrs.at("approx"));
+    for (size_t i = 0; i < n; ++i)
+      c[i] = gelu(a[i], approx);
+    break;
+  }
+  case Op::Softmax:
+  case Op::LayerNorm: {
+    size_t width = in[0].shape.back();
+    for (size_t r = 0; r < n; r += width) {
+      if (node.op == Op::Softmax)
+        softmax(a + r, c + r, width);
+      else
+        layernorm(a + r, in[1].as<float>(), in[2].as<float>(), c + r, width,
+                  std::get<double>(node.attrs.at("eps")));
+    }
+    break;
+  }
   case Op::Relu:
     relu(a, c, n);
     break;
