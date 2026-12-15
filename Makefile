@@ -61,3 +61,7 @@ package:
 
 test-wheel: package
 	bash tools/test-wheel.sh
+
+.PHONY: references
+references: build
+	JOBS=$(JOBS) bash tools/build-references.sh

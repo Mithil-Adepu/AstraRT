@@ -1,0 +1,6 @@
+# Release comparison dependencies in addition to requirements.txt and CPU Torch.
+cmeel-eigen==3.4.1
+pybind11==2.13.6
+gguf==0.19.0
+onnx==1.23.2
+onnxruntime==1.32.0
