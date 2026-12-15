@@ -28,3 +28,20 @@ TEST(Decode, OnlineRescalingAndPadding) {
   EXPECT_FLOAT_EQ(out[0], 4);
   EXPECT_FLOAT_EQ(out[1], 2);
 }
+TEST(Decode, NonAdjacentPages) {
+  size_t blocks[] = {3, 0, 5, 1, 6, 4}, tiles[] = {0, 32};
+  KVLayout layout{blocks, 7};
+  float q[] = {1, 2, -1, .5}, keys[148], values[148], k[196], v[196], a[4],
+        b[4];
+  std::fill_n(k, 196, NAN);
+  std::fill_n(v, 196, NAN);
+  for (int i = 0; i < 148; i++) {
+    auto offset = layout.row(i / 4) * 4 + i % 4;
+    k[offset] = keys[i] = std::sin(float(i));
+    v[offset] = values[i] = std::cos(float(i));
+  }
+  online_attention(q, keys, values, a, 37, 4, 2, tiles);
+  online_attention(q, k, v, b, 37, 4, 2, tiles, layout);
+  for (int i = 0; i < 4; i++)
+    EXPECT_NEAR(a[i], b[i], 1e-6);
+}

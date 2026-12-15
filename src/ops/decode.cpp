@@ -27,9 +27,11 @@ void add_norm(float *x, const float *delta, const float *gamma,
       out[j] = (x[j] - mean) * inv * gamma[j] + beta[j];
   }
 }
-void online_attention(const float *q, const float *k, const float *v,
-                      float *out, size_t valid, size_t width, size_t heads,
-                      Span<const size_t> tiles) {
+template <bool Paged>
+static void reduce_attention(const float *q, const float *k, const float *v,
+                             float *out, size_t valid, size_t width,
+                             size_t heads, Span<const size_t> tiles,
+                             KVLayout layout) {
   ASTRA_ASSERT(valid && heads && width && width % heads == 0);
   constexpr size_t tile = attention_tile;
   const size_t d = width / heads;
@@ -42,8 +44,11 @@ void online_attention(const float *q, const float *k, const float *v,
         break;
       const size_t n = std::min(tile, valid - base);
       float scores[tile], next = high;
+      size_t offsets[tile];
       for (size_t i = 0; i < n; i++) {
-        const auto *key = k + (base + i) * width + h;
+        // A tile can cross several non-adjacent pages. Resolve each row once.
+        offsets[i] = (Paged ? layout.row(base + i) : base + i) * width + h;
+        const auto *key = k + offsets[i];
         float dot = 0;
         for (size_t j = 0; j < d; j++)
           dot += q[h + j] * key[j];
@@ -58,7 +63,7 @@ void online_attention(const float *q, const float *k, const float *v,
       for (size_t i = 0; i < n; i++) {
         float p = std::exp(scores[i] - next);
         sum += p;
-        const auto *value = v + (base + i) * width + h;
+        const auto *value = v + offsets[i];
         for (size_t j = 0; j < d; j++)
           out[h + j] += p * value[j];
       }
@@ -67,5 +72,12 @@ void online_attention(const float *q, const float *k, const float *v,
     for (size_t j = 0; j < d; j++)
       out[h + j] /= sum;
   }
+}
+void online_attention(const float *q, const float *k, const float *v,
+                      float *out, size_t valid, size_t width, size_t heads,
+                      Span<const size_t> tiles, KVLayout layout) {
+  auto kernel =
+      layout.block_tokens ? reduce_attention<true> : reduce_attention<false>;
+  kernel(q, k, v, out, valid, width, heads, tiles, layout);
 }
 } // namespace astra
