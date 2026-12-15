@@ -1,4 +1,5 @@
 #include "astra/backend/cpu_backend.h"
+#include "astra/graph/optimizer.h"
 #include "astra/runtime/executor.h"
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
@@ -14,14 +15,29 @@ PYBIND11_MODULE(_astrart, m) {
   py::class_<Executor>(m, "Runtime")
       .def_static(
           "load",
-          [](std::string path, int threads) {
+          [](std::string path, int threads, bool fuse) {
             auto g = checked(load_graph(path + "/graph.json"));
             auto w = checked(WeightStore::load(path + "/weights.bin", g));
+            auto s = optimize(g, w, fuse);
+            if (!s.ok())
+              throw py::value_error(s.msg);
             return checked(Executor::create(std::move(g), std::move(w), {},
                                             std::make_unique<CpuBackend>(),
                                             {threads}));
           },
-          py::arg("path"), py::arg("threads") = 1)
+          py::arg("path"), py::arg("threads") = 1, py::arg("fuse") = false)
+      .def("stats",
+           [](Executor &e) {
+             auto &p = e.plan();
+             py::dict d;
+             d["nodes"] = e.graph().nodes.size();
+             d["arena"] = p.arena_bytes;
+             d["activation"] = p.activation_bytes;
+             d["scratch"] = p.scratch_bytes;
+             d["raw"] = p.lb_raw;
+             d["aligned"] = p.lb_aligned;
+             return d;
+           })
       .def("run", [](Executor &e, std::vector<Array> xs) {
         auto &g = e.graph();
         if (xs.size() != g.inputs.size())

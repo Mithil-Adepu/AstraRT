@@ -69,3 +69,12 @@ def test_corruption(tmp_path):
         graph.write_text(json.dumps(g))
         with pytest.raises(ValueError):
             Runtime.load(tmp_path)
+
+
+def test_fuse(tmp_path):
+    x = torch.randn(17, 64)
+    export(MLP(), x, tmp_path)
+    a = Runtime.load(tmp_path, fuse=False)
+    b = Runtime.load(tmp_path, fuse=True)
+    assert a.native.stats()["nodes"] == 5 and b.native.stats()["nodes"] == 2
+    np.testing.assert_allclose(a.run(x.numpy()), b.run(x.numpy()), rtol=1e-4, atol=1e-5)

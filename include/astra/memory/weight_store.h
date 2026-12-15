@@ -12,6 +12,12 @@ class WeightStore {
   std::vector<const void *> raw_;
 
 public:
+  void remap(const std::vector<int> &ids) {
+    std::vector<const void *> refs;
+    for (int i : ids)
+      refs.push_back(get(i));
+    raw_ = std::move(refs);
+  }
   static Result<WeightStore> load(const std::string &, const Graph &);
   const void *get(int id) const { return raw_.at(id); }
 };
