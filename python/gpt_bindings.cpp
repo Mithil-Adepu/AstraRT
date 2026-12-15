@@ -86,6 +86,22 @@ PYBIND11_MODULE(_astra_gpt, m) {
              check(d.append(id, token, {out.mutable_data(), d.vocab()}));
              return out;
            })
+      .def("fork",
+           [](PagedDecoder &d, SequenceId id) {
+             auto r = d.fork(id);
+             check(r.status());
+             return r.take();
+           })
+      .def("append_batch",
+           [](PagedDecoder &d, const std::vector<SequenceId> &ids,
+              const std::vector<int> &tokens) {
+             if (ids.size() > d.capacity())
+               throw py::value_error("batch exceeds workspace");
+             py::array_t<float> out({ids.size(), d.vocab()});
+             check(d.append_batch(ids, tokens,
+                                  {out.mutable_data(), size_t(out.size())}));
+             return out;
+           })
       .def("free", [](PagedDecoder &d, SequenceId id) { check(d.release(id)); })
       .def("check", &PagedDecoder::consistent)
       .def("stats", [](PagedDecoder &d) {

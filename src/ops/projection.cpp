@@ -108,11 +108,12 @@ float Projection::weight(size_t i) const {
   return mode_ == Precision::FP16 ? widen(half_[i])
                                   : bits<float>(uint32_t(half_[i]) << 16);
 }
-void Projection::apply(const float *x, float *y, size_t rows, Act act) const {
+void Projection::apply(const float *x, float *y, size_t rows, Act act,
+                       bool decode) const {
   if (mode_ == Precision::FP32) {
     Gemm job{x, full_.data(), y, rows, n_, k_};
     job.act = act;
-    gemm(job, avx2() && std::min({rows, k_, n_}) >= 8 ? 5 : 2);
+    gemm(job, !decode && avx2() && std::min({rows, k_, n_}) >= 8 ? 5 : 2);
     return;
   }
 #ifdef ASTRA_X86

@@ -16,6 +16,7 @@ public:
   Projection(std::vector<float> source, size_t k, size_t n, Precision mode);
   size_t storage_bytes() const;
   float weight(size_t index) const;
-  void apply(const float *x, float *y, size_t rows, Act act = Act::None) const;
+  void apply(const float *x, float *y, size_t rows, Act act = Act::None,
+             bool decode = false) const;
 };
 } // namespace astra

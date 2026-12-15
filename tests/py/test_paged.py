@@ -87,3 +87,40 @@ def test_failed_growth_can_retry(checkpoint):
         pool.append(a, 5), load(path).prefill([1, 2, 3, 4, 5]), atol=1e-5, rtol=1e-4
     )
     assert pool.check()
+
+
+@pytest.mark.parametrize("mode", ["fp32", "bf16", "fp16", "int8"])
+def test_mixed_batch(checkpoint, mode):
+    _, path = checkpoint
+    pool = load_paged(path, block_tokens=4, blocks=120, precision=mode)
+    serial = load_paged(path, block_tokens=4, blocks=120, precision=mode)
+    prefix = [1, 2, 3, 4]
+    root, _ = pool.create(prefix)
+    handles = [pool.fork(root) for _ in range(4)]
+    pool.free(root)
+    prompts = [prefix] * 4 + [list(range(i)) for i in (1, 7, 31, 32, 33)]
+    handles += [pool.create(x)[0] for x in prompts[4:]]
+    refs = [serial.create(x)[0] for x in prompts]
+    before = pool.stats()
+    with pytest.raises(ValueError):
+        pool.append_batch(handles + handles[:1], [0] * 10)
+    assert pool.stats() == before
+    for step in range(20):
+        tokens = list(range(step, step + len(handles)))
+        got = pool.append_batch(handles, tokens)
+        expected = [serial.append(i, t) for i, t in zip(refs, tokens)]
+        np.testing.assert_array_equal(got, expected)
+        assert pool.check()
+    for h in handles:
+        pool.free(h)
+    assert pool.stats()["free_blocks"] == 120
+
+
+def test_batch_exhaustion_is_atomic(checkpoint):
+    _, path = checkpoint
+    pool = load_paged(path, block_tokens=1, blocks=3)
+    ids = [pool.create([i])[0] for i in range(2)]
+    with pytest.raises(MemoryError):
+        pool.append_batch(ids, [3, 4])
+    assert pool.stats()["tokens"] == 2
+    assert pool.check()

@@ -20,6 +20,8 @@ public:
   Result<SequenceId> start(Span<const int> prompt, Span<float> logits,
                            int pad = 0);
   Result<SequenceId> fork(SequenceId);
+  size_t capacity() const;
+  Status append_batch(Span<const SequenceId>, Span<const int>, Span<float>);
   Status append(SequenceId, int token, Span<float> logits);
   Status release(SequenceId);
   PagedStats stats() const;

@@ -127,8 +127,7 @@ struct Decoder::State {
   Status run(bool append, Span<const int> ids, Span<float> out, int pad,
              PageDirectory *pool = nullptr, SequenceId *seq = nullptr,
              size_t span = 0) {
-    const size_t cap = cfg.capacity, d = cfg.width, heads = cfg.heads,
-                 v = cfg.vocab;
+    const size_t cap = cfg.capacity, v = cfg.vocab;
     const size_t start = append ? (pool ? pool->length(*seq) : cursor) : 0;
     if (append && pool && !start)
       return {Code::BadFormat, "unknown sequence"};
@@ -157,7 +156,25 @@ struct Decoder::State {
     const auto &plan = *std::lower_bound(
         plans.begin(), plans.end(), start + ids.size(),
         [](const Schedule &p, size_t n) { return p.limit < n; });
-    const auto rows = plan.rows, stride = rows * d;
+    compute(plan, ids, out, pad, start, layout);
+    if (!pool) {
+      cursor = start + ids.size();
+      last_bucket = plan.limit;
+    }
+    return {};
+  }
+  struct Row {
+    size_t position;
+    KVLayout layout;
+  };
+  void compute(const Schedule &plan, Span<const int> ids, Span<float> out,
+               int pad, size_t start, KVLayout layout,
+               const Row *batch = nullptr) {
+    const size_t d = cfg.width, heads = cfg.heads, v = cfg.vocab;
+    auto position_at = [&](size_t r) {
+      return batch ? batch[r].position : start + r;
+    };
+    const auto rows = batch ? ids.size() : plan.rows, stride = rows * d;
     // Wide scratch is shared between QKV and the FFN. The residual survives
     // both.
     float *x = workspace.data(), *norm = x + stride, *delta = norm + stride,
@@ -173,18 +190,20 @@ struct Decoder::State {
         for (size_t r = 0; r < rows; r++) {
           int id = r < ids.size() ? ids[r] : pad;
           std::copy_n(token + id * d, d, x + r * d);
-          std::copy_n(position + (start + r) * d, d, delta + r * d);
+          std::copy_n(position + position_at(r) * d, d, delta + r * d);
         }
         normalize(layers.front().first);
         break;
       case Stage::QKV:
-        layers[i].qkv.apply(norm, wide, rows);
+        layers[i].qkv.apply(norm, wide, rows, Act::None, batch != nullptr);
         break;
       case Stage::Attention: {
         float *k = cache.data() + i * 2 * slots * d, *values = k + slots * d;
         std::fill_n(ctx, stride, 0.f);
         for (size_t r = 0; r < ids.size(); r++) {
-          const size_t pos = start + r;
+          const size_t pos = position_at(r);
+          if (batch)
+            layout = batch[r].layout;
           const size_t physical = layout.row(pos);
           auto q = wide + 3 * r * d;
           std::copy_n(q + d, d, k + physical * d);
@@ -195,7 +214,7 @@ struct Decoder::State {
         break;
       }
       case Stage::Project:
-        layers[i].proj.apply(ctx, delta, rows);
+        layers[i].proj.apply(ctx, delta, rows, Act::None, batch != nullptr);
         break;
       case Stage::AddNorm:
         normalize(layers[i].second);
@@ -204,24 +223,21 @@ struct Decoder::State {
         normalize(layers[i].first);
         break;
       case Stage::Expand:
-        layers[i].up.apply(norm, wide, rows, Act::Gelu);
+        layers[i].up.apply(norm, wide, rows, Act::Gelu, batch != nullptr);
         break;
       case Stage::Contract:
-        layers[i].down.apply(wide, delta, rows);
+        layers[i].down.apply(wide, delta, rows, Act::None, batch != nullptr);
         break;
       case Stage::FinalNorm:
         normalize(final);
         break;
       case Stage::Logits:
-        gemm({norm + (ids.size() - 1) * d, token, out.p, 1, v, d, true}, 1);
+        gemm({batch ? norm : norm + (ids.size() - 1) * d, token, out.p,
+              batch ? rows : 1, v, d, true},
+             1);
         break;
       }
     }
-    if (!pool) {
-      cursor = start + ids.size();
-      last_bucket = plan.limit;
-    }
-    return {};
   }
 };
 Decoder::Decoder(std::unique_ptr<State> s) : state(std::move(s)) {}
@@ -263,10 +279,11 @@ struct PagedDecoder::Impl {
   size_t span;
   PageDirectory pages;
   Decoder::State engine;
+  std::vector<Decoder::State::Row> batch;
   Impl(Config c, Weights w, const std::vector<size_t> &buckets,
        size_t block_tokens, size_t blocks)
       : span(block_tokens), pages(span, blocks, c.capacity),
-        engine(c, std::move(w), buckets, span * blocks) {}
+        engine(c, std::move(w), buckets, span * blocks), batch(c.capacity) {}
 };
 PagedDecoder::PagedDecoder(std::unique_ptr<Impl> p) : impl(std::move(p)) {}
 PagedDecoder::~PagedDecoder() = default;
@@ -299,6 +316,38 @@ Result<SequenceId> PagedDecoder::start(Span<const int> ids, Span<float> out,
 Result<SequenceId> PagedDecoder::fork(SequenceId id) {
   std::lock_guard<std::mutex> guard(impl->lock);
   return impl->pages.fork(id);
+}
+size_t PagedDecoder::capacity() const { return impl->engine.cfg.capacity; }
+Status PagedDecoder::append_batch(Span<const SequenceId> seqs,
+                                  Span<const int> tokens, Span<float> logits) {
+  std::lock_guard<std::mutex> guard(impl->lock);
+  const size_t n = seqs.size();
+  if (!n || n > capacity() || n != tokens.size() || n > SIZE_MAX / vocab() ||
+      logits.size() != n * vocab())
+    return {Code::ShapeMismatch, "invalid batch dimensions"};
+  auto &pool = impl->pages;
+  size_t needed = 0;
+  // Preflight all requests so failed batches never advance a prefix.
+  for (size_t r = 0; r < n; ++r) {
+    const size_t len = pool.length(seqs[r]);
+    if (!len || len == capacity() || tokens[r] < 0 ||
+        size_t(tokens[r]) >= vocab() ||
+        std::find(seqs.begin(), seqs.begin() + r, seqs[r]) != seqs.begin() + r)
+      return {Code::BadFormat, "invalid batch entry"};
+    needed += len % impl->span == 0;
+    impl->batch[r].position = len;
+  }
+  if (needed > pool.stats().free_blocks)
+    return {Code::OOM, "KV batch exhausted"};
+  for (size_t r = 0; r < n; ++r) {
+    auto status = pool.append(seqs[r]);
+    ASTRA_ASSERT(status.ok());
+    impl->batch[r].layout = {pool.table(seqs[r]), impl->span};
+  }
+  auto &engine = impl->engine;
+  engine.compute(engine.appends.back(), tokens, logits, 0, 0, {},
+                 impl->batch.data());
+  return {};
 }
 Status PagedDecoder::append(SequenceId id, int token, Span<float> out) {
   std::lock_guard<std::mutex> guard(impl->lock);
