@@ -1,0 +1,123 @@
+#include "astra/graph/graph.h"
+#include <cmath>
+namespace astra {
+Status Graph::validate() const {
+  if (version != 1)
+    return {Code::BadVersion, "graph version"};
+  Status bad{Code::BadFormat, "invalid SSA, id or attributes"};
+  std::vector<bool> ready(tensors.size()), listed(tensors.size());
+  auto valid = [&](int id) { return id >= 0 && size_t(id) < tensors.size(); };
+  if (inputs.empty() || outputs.empty())
+    return bad;
+  for (auto list : {&inputs, &outputs})
+    for (int id : *list) {
+      if (!valid(id) || listed[id] ||
+          tensors[id].kind != (list == &inputs ? Kind::Input : Kind::Output))
+        return bad;
+      listed[id] = true;
+    }
+  for (size_t i = 0; i < tensors.size(); i++) {
+    auto &t = tensors[i];
+    if (t.id != int(i) || !bytes(t.shape).ok() || t.dt != DType::F32)
+      return bad;
+    if ((t.kind == Kind::Input || t.kind == Kind::Output) != listed[i])
+      return bad;
+    ready[i] = t.kind == Kind::Weight || t.kind == Kind::Input;
+  }
+  for (size_t i = 0; i < nodes.size(); i++) {
+    auto &n = nodes[i];
+    if (n.id != int(i) || n.out.size() != 1 || !valid(n.out[0]) ||
+        ready[n.out[0]] || n.in.empty() || n.in.size() > 3)
+      return bad;
+    for (int id : n.in)
+      if (!valid(id) || !ready[id])
+        return bad;
+    if (view(n.op) && tensors[n.out[0]].kind == Kind::Output)
+      return bad;
+    ready[n.out[0]] = true;
+  }
+  if (std::find(ready.begin(), ready.end(), false) != ready.end())
+    return bad;
+  return {};
+}
+Status infer_shapes(Graph &g) {
+  auto s = g.validate();
+  if (!s.ok())
+    return s;
+  Status bad{Code::BadFormat, "wrong attribute type or arity"};
+  Status mismatch{Code::ShapeMismatch, "inconsistent tensor shapes"};
+  Status unsupported{Code::UnsupportedOp, "unsupported layout or operator"};
+  std::vector<Strides> strides;
+  for (auto &t : g.tensors)
+    strides.push_back(contiguous(t.shape));
+  for (auto &n : g.nodes) {
+    auto &a = n.attrs;
+    auto input = [&](size_t i) -> const TensorInfo & {
+      return g.tensors[n.in[i]];
+    };
+    Shape x = input(0).shape, y = x;
+    int out = n.out[0];
+    auto rank = x.size();
+    if (!view(n.op) && n.op != Op::Contiguous && n.op != Op::MatMul)
+      for (int id : n.in)
+        if (!is_contiguous(g.tensors[id].shape, strides[id]))
+          return unsupported;
+    try {
+      switch (n.op) {
+      case Op::Gemm: {
+        if (n.in.size() != (n.epi.bias_id < 0 ? 2u : 3u) || a.size() != 3 ||
+            std::get<double>(a.at("beta")) != 0 ||
+            !std::isfinite(std::get<double>(a.at("alpha"))))
+          return bad;
+        bool trans = std::get<bool>(a.at("transB"));
+        auto b = input(1).shape;
+        if (rank != 2 || b.size() != 2 || input(1).kind != Kind::Weight ||
+            x[1] != b[trans ? 1 : 0])
+          return mismatch;
+        y[1] = b[trans ? 0 : 1];
+        if (n.in.size() == 3 &&
+            (n.in[2] != n.epi.bias_id || input(2).kind != Kind::Weight ||
+             input(2).shape != Shape{y[1]}))
+          return bad;
+        break;
+      }
+      case Op::Add: {
+        if (n.in.size() != 2 || !a.empty())
+          return bad;
+        auto b = input(1).shape;
+        if (b.size() > rank ||
+            !std::equal(b.begin(), b.end(), x.end() - b.size()))
+          return unsupported;
+        break;
+      }
+      case Op::Relu:
+      case Op::Contiguous:
+        if (n.in.size() != 1 || !a.empty())
+          return bad;
+        break;
+      case Op::Reshape: {
+        if (n.in.size() != 1 || a.size() != 1 ||
+            !is_contiguous(x, strides[n.in[0]]))
+          return unsupported;
+        auto &dims = std::get<std::vector<int64_t>>(a.at("shape"));
+        if (dims.size() > 4)
+          return bad;
+        y = {};
+        for (auto d : dims)
+          y.push_back(d);
+        if (!bytes(y).ok() || bytes(x).value() != bytes(y).value())
+          return mismatch;
+        break;
+      }
+      default:
+        return unsupported;
+      }
+    } catch (const std::exception &) {
+      return bad;
+    }
+    if (y != g.tensors[out].shape)
+      return mismatch;
+  }
+  return {};
+}
+} // namespace astra

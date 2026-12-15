@@ -1,5 +1,5 @@
 #pragma once
-#include "astra/core/tensor.h"
+#include "astra/core/node.h"
 #include <cmath>
 namespace astra {
 bool avx2();
@@ -8,7 +8,6 @@ inline float gelu(float x, int approx) {
          (1 + (approx ? std::tanh(.79788456f * (x + .044715f * x * x * x))
                       : std::erf(x * .70710678f)));
 }
-enum class Act { None, Relu, Gelu };
 struct Tile {
   size_t mc = 48, kc = 64, nc = 96, mr = 6, nr = 16;
 };
