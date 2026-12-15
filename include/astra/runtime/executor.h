@@ -12,6 +12,7 @@ struct ExecOpts {
 
 class Executor {
 public:
+  size_t io_copy_bytes = 0;
   double pack_us = 0;
   static Result<Executor> create(Graph &&, WeightStore &&, Plan &&,
                                  std::unique_ptr<IBackend>, ExecOpts);
@@ -24,6 +25,7 @@ private:
   std::unique_ptr<IBackend> cpu_;
   ExecOpts opts_;
   std::vector<TensorView> slots_;
+  std::vector<Block> stage_;
   Block arena_{nullptr, std::free};
   Graph g_;
   WeightStore w_;

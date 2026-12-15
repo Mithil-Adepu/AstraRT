@@ -1,4 +1,5 @@
 #include "astra/runtime/executor.h"
+#include "astra/core/index.h"
 #include "astra/ops/gemm.h"
 #include <chrono>
 namespace astra {
@@ -39,6 +40,13 @@ Result<Executor> Executor::create(Graph &&g, WeightStore &&w, Plan &&p,
     if (p.arena_bytes && !e.arena_)
       return R::err({Code::OOM, "arena"});
     for (auto &t : g.tensors) {
+      if (opts.stage_io) {
+        bool io = t.kind == Kind::Input || t.kind == Kind::Output;
+        auto buf = block(io ? bytes(t.shape).value() : 0);
+        if (io && !buf)
+          return R::err({Code::OOM, "staging"});
+        e.stage_.push_back(std::move(buf));
+      }
       const void *ptr = nullptr;
       if (t.kind == Kind::Weight)
         ptr = w.get(t.id);
@@ -62,9 +70,22 @@ Status Executor::run(Span<const TensorView> inputs,
                      Span<MutTensorView> outputs) {
   if (inputs.size() != g_.inputs.size() || outputs.size() != g_.outputs.size())
     return {Code::ShapeMismatch, "external arity"};
+  io_copy_bytes = 0;
   auto valid = [&](const auto &v, int id) {
-    return v.data && v.dt == DType::F32 && v.shape == slots_[id].shape &&
-           is_contiguous(v.shape, v.strides);
+    if (!v.data || v.dt != DType::F32 || v.shape != slots_[id].shape ||
+        v.strides.size() != v.shape.size())
+      return false;
+    if (is_contiguous(v.shape, v.strides))
+      return true;
+    if (!opts_.stage_io)
+      return false;
+    size_t limit = PTRDIFF_MAX / sizeof(float);
+    for (size_t i = 0; i < v.shape.size(); ++i) {
+      if (v.strides[i] < 1 || size_t(v.shape[i] - 1) > limit / v.strides[i])
+        return false;
+      limit -= (v.shape[i] - 1) * v.strides[i];
+    }
+    return true;
   };
   for (size_t i = 0; i < inputs.size(); ++i)
     if (!valid(inputs[i], g_.inputs[i]))
@@ -72,10 +93,23 @@ Status Executor::run(Span<const TensorView> inputs,
   for (size_t i = 0; i < outputs.size(); ++i)
     if (!valid(outputs[i], g_.outputs[i]))
       return {Code::UnsupportedOp, "output shape or strides"};
-  for (size_t i = 0; i < inputs.size(); ++i)
-    slots_[g_.inputs[i]].data = inputs[i].data;
+  for (size_t i = 0; i < inputs.size(); ++i) {
+    int id = g_.inputs[i];
+    auto &v = inputs[i];
+    slots_[id].data = v.data;
+    if (!is_contiguous(v.shape, v.strides)) {
+      auto dst = static_cast<float *>(stage_[id].get());
+      for (size_t j = 0; j < numel(v.shape).value(); j++)
+        dst[j] = v.as<float>()[offset(j, v.shape, v.strides)];
+      slots_[id].data = dst;
+      io_copy_bytes += bytes(v.shape).value();
+    }
+  }
   for (size_t i = 0; i < outputs.size(); ++i)
-    slots_[g_.outputs[i]].data = outputs[i].data;
+    slots_[g_.outputs[i]].data =
+        is_contiguous(outputs[i].shape, outputs[i].strides)
+            ? outputs[i].data
+            : stage_[g_.outputs[i]].get();
   ExecCtx ctx{opts_.threads,
               p_.scratch_bytes
                   ? static_cast<char *>(arena_.get()) + p_.scratch_offset
@@ -104,6 +138,16 @@ Status Executor::run(Span<const TensorView> inputs,
     if (!s.ok())
       break;
   }
+  if (s.ok())
+    for (size_t i = 0; i < outputs.size(); i++) {
+      auto &v = outputs[i];
+      if (is_contiguous(v.shape, v.strides))
+        continue;
+      auto src = slots_[g_.outputs[i]].as<float>();
+      for (size_t j = 0; j < numel(v.shape).value(); j++)
+        v.as<float>()[offset(j, v.shape, v.strides)] = src[j];
+      io_copy_bytes += bytes(v.shape).value();
+    }
   for (int id : g_.inputs)
     slots_[id].data = nullptr;
   for (int id : g_.outputs)
