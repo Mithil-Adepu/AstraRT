@@ -85,6 +85,15 @@ median decode and FP32 gave the fastest prefill.
 See the [precision guide](docs/V3.md) for Python examples and evaluation.
 Run `make bench-precision` to repeat the [measurements](docs/BENCHMARKS.md#v3-projection-precision).
 
+## v4 · Concurrent serving
+
+Use `load_server` to submit greedy generation requests and collect completion
+tickets. The worker batches active sequences and reserves KV capacity before
+admission. Graph runtimes also support optional inter-op parallelism.
+
+See the [serving guide](docs/V4.md) for examples. Run `make bench-serving`
+to reproduce the [throughput and latency study](docs/BENCHMARKS.md#v4-concurrent-serving).
+
 ## Test and measure
 
 ```sh
@@ -134,7 +143,7 @@ quota. Extra threads and packing can slow small inputs.
 | v2A | Prefill and decode → bucket checks → sampling | [Logits, tokens/s and roofline](docs/V2A.md) |
 | v2B | Paged KV → reclamation | [Ownership and fragmentation](docs/V2B.md) |
 | v3 | Mixed precision → quantization → error analysis | [Logit error and measured decode cost](docs/BENCHMARKS.md#v3-projection-precision) |
-| v4 | Scheduling → batching → concurrency tests | Tail latency and race checks |
+| v4 | Scheduling → batching → concurrency tests | [Tail latency and race checks](docs/V4.md#reproduce-the-checks) |
 | v5 | Emulation → calibration → placement experiments | Held-out prediction error and emulated timings |
 
 Later versions require review of the preceding version's results and bottleneck.

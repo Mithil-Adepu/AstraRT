@@ -60,3 +60,16 @@ The optimizer and diagnostics use the Python loader as the orchestration
 layer. Names and includes are consolidated around module boundaries.
 The TSan job is advisory because the GNU OpenMP runtime is uninstrumented.
 It runs with a one-thread limit, so it does not certify parallel race freedom.
+
+## 2026-12-15 · v4 concurrency
+
+The reserved ExecCtx queue hook now points at the executing command queue
+or is null for synchronous work. ExecOpts adds a trailing inter_op count
+defaulting to one. Rebuild C++ clients after this layout change. Parallel
+workers need separate scratch because the v1 planner sizes scratch for one
+node. Keep the original arena and add private worker storage only on opt-in.
+
+For batched FP32 decode, retain the serial GEMM reduction order even at
+eight or more rows. Switching to packed prefill kernels there can change
+rounding and greedy choices. The compressed kernels already widen weights
+across up to four rows with the same per-row reduction order.
