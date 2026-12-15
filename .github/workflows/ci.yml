@@ -1,0 +1,13 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  cpp:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        preset: [asan-ubsan, release]
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake --preset ${{ matrix.preset }}
+      - run: cmake --build --preset ${{ matrix.preset }} -j2
+      - run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure
