@@ -73,3 +73,34 @@ Result<WeightStore> WeightStore::load(const std::string &path, const Graph &g) {
   }
 }
 } // namespace astra
+namespace astra {
+Status WeightStore::prepack(const Graph &g, const PackSpec &spec) {
+  if (spec.NR <= 0 || spec.KC <= 0)
+    return {Code::BadFormat, "panel shape"};
+  packed_.resize(g.tensors.size());
+  for (auto &node : g.nodes)
+    if (node.op == Op::Gemm) {
+      int id = node.in[1];
+      auto &t = g.tensors[id];
+      if (get_packed(id))
+        continue;
+      auto b = block(bytes(t.shape).value());
+      if (!b)
+        return {Code::OOM, "packed B"};
+      auto src = static_cast<const float *>(get(id));
+      auto dst = static_cast<float *>(b.get());
+      bool trans = std::get<bool>(node.attrs.at("transB"));
+      int64_t k = t.shape[trans ? 1 : 0], n = t.shape[trans ? 0 : 1];
+      for (int64_t j = 0; j < n; j += spec.NR) {
+        auto width = std::min<int64_t>(spec.NR, n - j);
+        for (int64_t p = 0; p < k; p++)
+          for (int64_t c = 0; c < width; c++)
+            dst[j * k + p * width + c] =
+                src[trans ? (j + c) * k + p : p * n + j + c];
+      }
+      packed_buffers_.push_back(std::move(b));
+      packed_[id] = {dst, k, n, spec.NR, spec.KC, trans};
+    }
+  return {};
+}
+} // namespace astra

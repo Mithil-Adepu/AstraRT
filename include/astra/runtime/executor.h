@@ -7,10 +7,12 @@ struct ExecOpts {
   int threads = 1;
   bool stage_io = false;
   bool profile = false;
+  bool prepack = false;
 };
 
 class Executor {
 public:
+  double pack_us = 0;
   static Result<Executor> create(Graph &&, WeightStore &&, Plan &&,
                                  std::unique_ptr<IBackend>, ExecOpts);
   Status run(Span<const TensorView> ext_in, Span<MutTensorView> ext_out);

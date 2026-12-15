@@ -16,6 +16,7 @@ Status CpuBackend::execute(const Node &node, Span<const TensorView> in,
            size_t(in[0].shape[1]),
            std::get<bool>(node.attrs.at("transB")),
            float(std::get<double>(node.attrs.at("alpha")))};
+    g.packed = ctx.packed;
     g.bias = in.size() == 3 ? in[2].as<float>() : nullptr;
     g.act = node.epi.act;
     g.approx = node.epi.approx;

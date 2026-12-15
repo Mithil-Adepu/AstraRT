@@ -78,3 +78,14 @@ def test_fuse(tmp_path):
     b = Runtime.load(tmp_path, fuse=True)
     assert a.native.stats()["nodes"] == 5 and b.native.stats()["nodes"] == 2
     np.testing.assert_allclose(a.run(x.numpy()), b.run(x.numpy()), rtol=1e-4, atol=1e-5)
+
+
+@pytest.mark.parametrize("threads", [1, 2])
+def test_pack(tmp_path, threads):
+    model = MLP(65, 137, 31)
+    x = torch.randn(71, 65)
+    export(model, x, tmp_path)
+    rt = Runtime.load(tmp_path, fuse=True, prepack=True, threads=threads)
+    np.testing.assert_allclose(
+        rt.run(x.numpy()), model(x).detach().numpy(), atol=1e-5, rtol=1e-4
+    )

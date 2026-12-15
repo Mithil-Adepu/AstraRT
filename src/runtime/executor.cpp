@@ -1,4 +1,6 @@
 #include "astra/runtime/executor.h"
+#include "astra/ops/gemm.h"
+#include <chrono>
 namespace astra {
 Result<Executor> Executor::create(Graph &&g, WeightStore &&w, Plan &&p,
                                   std::unique_ptr<IBackend> cpu,
@@ -23,6 +25,16 @@ Result<Executor> Executor::create(Graph &&g, WeightStore &&w, Plan &&p,
     if (!check.ok())
       return R::err(check);
     Executor e;
+    if (opts.prepack) {
+      Gemm dummy{nullptr, nullptr, nullptr, 0, 0, 0};
+      auto start = std::chrono::steady_clock::now();
+      auto pack = w.prepack(g, {int(dummy.tile.nc), int(dummy.tile.kc)});
+      if (!pack.ok())
+        return R::err(pack);
+      e.pack_us = std::chrono::duration<double, std::micro>(
+                      std::chrono::steady_clock::now() - start)
+                      .count();
+    }
     e.arena_ = block(p.arena_bytes);
     if (p.arena_bytes && !e.arena_)
       return R::err({Code::OOM, "arena"});
@@ -81,6 +93,13 @@ Status Executor::run(Span<const TensorView> inputs,
       args[i] = slots_[node.in[i]];
     MutTensorView dst{slot.id, const_cast<void *>(slot.data), slot.shape,
                       slot.strides};
+    ctx.packed = nullptr;
+    if (node.op == Op::Gemm) {
+      auto b = w_.get_packed(node.in[1]);
+      if (b && b->trans == std::get<bool>(node.attrs.at("transB")) &&
+          b->NR == (avx2() ? 128 : 96))
+        ctx.packed = b->data;
+    }
     s = cpu_->execute(node, {args, node.in.size()}, {&dst, 1}, ctx);
     if (!s.ok())
       break;

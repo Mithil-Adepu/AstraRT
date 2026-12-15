@@ -3,6 +3,15 @@
 #include "astra/memory/allocator.h"
 #include <sys/mman.h>
 namespace astra {
+struct PackSpec {
+  int NR, KC;
+};
+struct PackedB {
+  const float *data = nullptr;
+  int64_t K, N;
+  int NR, KC;
+  bool trans;
+};
 class WeightStore {
   struct Unmap {
     size_t n;
@@ -11,7 +20,14 @@ class WeightStore {
   std::unique_ptr<void, Unmap> mapping{nullptr, Unmap{0}};
   std::vector<const void *> raw_;
 
+  std::vector<Block> packed_buffers_;
+  std::vector<PackedB> packed_;
+
 public:
+  Status prepack(const Graph &, const PackSpec &);
+  const PackedB *get_packed(int id) const {
+    return packed_.empty() || !packed_.at(id).data ? nullptr : &packed_[id];
+  }
   void remap(const std::vector<int> &ids) {
     std::vector<const void *> refs;
     for (int i : ids)

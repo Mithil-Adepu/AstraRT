@@ -18,15 +18,17 @@ void blocked(const Gemm &g, int version) {
       for (size_t t = 0; t < g.k; t += kc) {
         auto k = std::min(kc, g.k - t);
         if (pack) {
-          for (size_t p = 0; p < k; ++p)
-            for (size_t j = 0; j < n; ++j)
-              pb[p * n + j] = g.right(t + p, col + j);
+          if (!g.packed)
+            for (size_t p = 0; p < k; ++p)
+              for (size_t j = 0; j < n; ++j)
+                pb[p * n + j] = g.right(t + p, col + j);
           for (size_t i = 0; i < m; ++i)
             std::copy_n(g.a + (row + i) * g.k + t, k, pa + i * k);
         }
 #ifdef ASTRA_X86
         if (simd) {
-          panel(pa, pb, acc, m, n, k, g.tile);
+          panel(pa, g.packed ? g.packed + col * g.k + t * n : pb, acc, m, n, k,
+                g.tile);
           continue;
         }
 #endif
@@ -37,7 +39,10 @@ void blocked(const Gemm &g, int version) {
                 float a = pack ? pa[i * k + p] : g.a[(row + i) * g.k + t + p];
                 for (size_t j = c; j < std::min(n, c + nr); j++)
                   acc[i * n + j] +=
-                      a * (pack ? pb[p * n + j] : g.right(t + p, col + j));
+                      a *
+                      (pack ? (g.packed ? g.packed[col * g.k + (t + p) * n + j]
+                                        : pb[p * n + j])
+                            : g.right(t + p, col + j));
               }
       }
       for (size_t i = 0; i < m; i++) {

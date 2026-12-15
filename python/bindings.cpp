@@ -15,7 +15,7 @@ PYBIND11_MODULE(_astrart, m) {
   py::class_<Executor>(m, "Runtime")
       .def_static(
           "load",
-          [](std::string path, int threads, bool fuse) {
+          [](std::string path, int threads, bool fuse, bool prepack) {
             auto g = checked(load_graph(path + "/graph.json"));
             auto w = checked(WeightStore::load(path + "/weights.bin", g));
             auto s = optimize(g, w, fuse);
@@ -23,13 +23,15 @@ PYBIND11_MODULE(_astrart, m) {
               throw py::value_error(s.msg);
             return checked(Executor::create(std::move(g), std::move(w), {},
                                             std::make_unique<CpuBackend>(),
-                                            {threads}));
+                                            {threads, false, false, prepack}));
           },
-          py::arg("path"), py::arg("threads") = 1, py::arg("fuse") = false)
+          py::arg("path"), py::arg("threads") = 1, py::arg("fuse") = false,
+          py::arg("prepack") = false)
       .def("stats",
            [](Executor &e) {
              auto &p = e.plan();
              py::dict d;
+             d["pack_us"] = e.pack_us;
              d["nodes"] = e.graph().nodes.size();
              d["arena"] = p.arena_bytes;
              d["activation"] = p.activation_bytes;

@@ -5,6 +5,7 @@ struct ExecCtx {
   int threads = 1;
   void *scratch = nullptr;
   size_t scratch_bytes = 0;
+  const float *packed = nullptr;
   // future: stream/queue handle (v4) -- default behavior is synchronous
 };
 
