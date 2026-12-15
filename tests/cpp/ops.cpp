@@ -39,7 +39,7 @@ TEST(Ops, Panels) {
       Gemm g{a.data(), b.data(), ref.data(), m, n, k, trans, .7f};
       gemm(g, 1);
       g.c = out.data() + 1;
-      for (int v : {2, 3, 4}) {
+      for (int v : {2, 3, 4, 5}) {
         std::fill(out.begin(), out.end(), NAN);
         gemm(g, v);
         for (size_t i = 0; i < ref.size(); i++)

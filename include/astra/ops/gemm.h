@@ -1,6 +1,13 @@
 #pragma once
 #include "astra/core/tensor.h"
+#include <cmath>
 namespace astra {
+bool avx2();
+inline float gelu(float x, int approx) {
+  return .5f * x *
+         (1 + (approx ? std::tanh(.79788456f * (x + .044715f * x * x * x))
+                      : std::erf(x * .70710678f)));
+}
 enum class Act { None, Relu, Gelu };
 struct Tile {
   size_t mc = 48, kc = 64, nc = 96, mr = 6, nr = 16;
@@ -15,6 +22,12 @@ struct Gemm {
   Act act = Act::None;
   int approx = 0;
   Tile tile{};
+  float finish(float sum, size_t j) const {
+    float x = alpha * sum + (bias ? bias[j] : 0.f);
+    return act == Act::Relu   ? std::max(x, 0.f)
+           : act == Act::Gelu ? gelu(x, approx)
+                              : x;
+  }
   float right(size_t p, size_t j) const {
     return b[trans ? j * k + p : p * n + j];
   }

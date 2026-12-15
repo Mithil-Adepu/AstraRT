@@ -1,9 +1,20 @@
 #include "astra/ops/gemm.h"
+#include <string_view>
 namespace astra {
-void blocked(const Gemm &, bool);
+void blocked(const Gemm &, int);
+bool avx2() {
+#ifdef ASTRA_X86
+  const char *force = std::getenv("ASTRA_FORCE_ISA");
+  return (!force || std::string_view(force) == "avx2" ||
+          std::string_view(force) == "avx512") &&
+         __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+#else
+  return false;
+#endif
+}
 void gemm(const Gemm &g, int version) {
-  if (version == 3 || version == 4)
-    return blocked(g, version == 4);
+  if (version >= 3 && version <= 5)
+    return blocked(g, version);
   ASTRA_ASSERT(version == 1 || version == 2);
   for (size_t i = 0; i < g.m; i++) {
     if (version == 1) {
@@ -11,7 +22,7 @@ void gemm(const Gemm &g, int version) {
         float acc = 0;
         for (size_t p = 0; p < g.k; p++)
           acc += g.a[i * g.k + p] * g.right(p, j);
-        g.c[i * g.n + j] = g.alpha * acc;
+        g.c[i * g.n + j] = g.finish(acc, j);
       }
     } else {
       // Bounded row accumulators keep C output-only, including for wide rows.
@@ -26,7 +37,7 @@ void gemm(const Gemm &g, int version) {
             acc[j] += a * g.right(p, col + j);
         }
         for (size_t j = 0; j < count; j++)
-          g.c[i * g.n + col + j] = g.alpha * acc[j];
+          g.c[i * g.n + col + j] = g.finish(acc[j], col + j);
       }
     }
   }
