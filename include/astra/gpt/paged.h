@@ -4,7 +4,7 @@
 namespace astra::gpt {
 struct PagedStats {
   PoolStats pool;
-  size_t kv_bytes, workspace_bytes;
+  size_t kv_bytes, workspace_bytes, projection_bytes;
 };
 class PagedDecoder {
   struct Impl;

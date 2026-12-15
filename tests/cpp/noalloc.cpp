@@ -141,3 +141,29 @@ TEST(GPT, PageBoundaryDoesNotAllocate) {
   EXPECT_TRUE(next.ok());
   EXPECT_EQ(allocations, 0);
 }
+TEST(GPT, CompressedProjectionStorageAndNoNew) {
+  for (auto mode : {Precision::FP16, Precision::BF16, Precision::INT8}) {
+    gpt::Config cfg{5, 4, 2, 1, 8, mode};
+    auto result = gpt::Decoder::create(cfg, gpt::fixture_weights(), {2, 5});
+    auto paged =
+        gpt::PagedDecoder::create(cfg, gpt::fixture_weights(), {2, 5}, 2, 3);
+    ASSERT_TRUE(result.ok());
+    ASSERT_TRUE(paged.ok());
+    auto &d = result.value();
+    size_t expected = mode == Precision::INT8 ? 192 + 36 * 4 : 384;
+    EXPECT_EQ(d.stats().projection_bytes, expected);
+    EXPECT_EQ(paged.value().stats().projection_bytes, expected);
+    int ids[] = {1, 2};
+    float out[8];
+    auto id = paged.value().start(ids, out);
+    ASSERT_TRUE(id.ok());
+    allocations = 0;
+    armed = true;
+    auto a = d.prefill(ids, out);
+    auto b = d.decode(4, out);
+    auto c = paged.value().append(id.value(), 4, out);
+    armed = false;
+    EXPECT_TRUE(a.ok() && b.ok() && c.ok());
+    EXPECT_EQ(allocations, 0);
+  }
+}

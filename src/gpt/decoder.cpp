@@ -13,7 +13,7 @@ struct Norm {
 };
 struct Layer {
   Norm first, second;
-  Ptr qkv, proj, up, down;
+  Projection qkv, proj, up, down;
 };
 enum class Stage {
   Prompt,
@@ -53,12 +53,6 @@ struct Schedule {
     steps.push_back({Stage::Logits, 0});
   }
 };
-void linear(Ptr x, Ptr w, float *y, size_t rows, size_t k, size_t n,
-            Act act = Act::None) {
-  Gemm job{x, w, y, rows, n, k};
-  job.act = act;
-  gemm(job, avx2() && std::min({rows, k, n}) >= 8 ? 5 : 2);
-}
 size_t count(std::initializer_list<int64_t> dims) {
   auto s = Shape(dims);
   if (!bytes(s).ok())
@@ -75,12 +69,14 @@ struct Decoder::State {
   std::vector<Schedule> prompts, appends;
   Buffer cache, workspace;
   size_t slots;
+  size_t projection_bytes = 0;
   size_t cursor = 0, last_bucket = 0;
   State(Config c, Weights &&w, const std::vector<size_t> &buckets,
         size_t physical)
       : cfg(c), weights(std::move(w)), slots(physical) {
     {
-      auto [cap, d, h, l, v] = c;
+      const size_t cap = c.capacity, d = c.width, h = c.heads, l = c.layers,
+                   v = c.vocab;
       if (!cap || !d || !h || !l || !v || d % h ||
           std::max({cap, d, l, v}) > INT32_MAX || buckets.empty() ||
           !buckets.front() || buckets.back() != cap ||
@@ -102,16 +98,24 @@ struct Decoder::State {
     auto norm = [&](std::string name) {
       return Norm{param(name + ".weight", {d}), param(name + ".bias", {d})};
     };
+    auto matrix = [&](const std::string &name, Shape shape) {
+      param(name, shape);
+      Projection result(std::move(weights.at(name).values), shape[0], shape[1],
+                        cfg.precision);
+      weights.erase(name);
+      projection_bytes += result.storage_bytes();
+      return result;
+    };
     token = param("token.weight", {v, d});
     position = param("position.weight", {t, d});
     final = norm("final");
     for (size_t i = 0; i < c.layers; i++) {
       auto prefix = "blocks." + std::to_string(i) + ".";
       layers.push_back({norm(prefix + "ln1"), norm(prefix + "ln2"),
-                        param(prefix + "qkv.weight", {d, 3 * d}),
-                        param(prefix + "proj.weight", {d, d}),
-                        param(prefix + "up.weight", {d, 4 * d}),
-                        param(prefix + "down.weight", {4 * d, d})});
+                        matrix(prefix + "qkv.weight", {d, 3 * d}),
+                        matrix(prefix + "proj.weight", {d, d}),
+                        matrix(prefix + "up.weight", {d, 4 * d}),
+                        matrix(prefix + "down.weight", {4 * d, d})});
     }
     cache.resize(count({l, 2, int64_t(slots), d}));
     workspace.resize(count({8, t, d}));
@@ -174,7 +178,7 @@ struct Decoder::State {
         normalize(layers.front().first);
         break;
       case Stage::QKV:
-        linear(norm, layers[i].qkv, wide, rows, d, 3 * d);
+        layers[i].qkv.apply(norm, wide, rows);
         break;
       case Stage::Attention: {
         float *k = cache.data() + i * 2 * slots * d, *values = k + slots * d;
@@ -191,7 +195,7 @@ struct Decoder::State {
         break;
       }
       case Stage::Project:
-        linear(ctx, layers[i].proj, delta, rows, d, d);
+        layers[i].proj.apply(ctx, delta, rows);
         break;
       case Stage::AddNorm:
         normalize(layers[i].second);
@@ -200,10 +204,10 @@ struct Decoder::State {
         normalize(layers[i].first);
         break;
       case Stage::Expand:
-        linear(norm, layers[i].up, wide, rows, d, 4 * d, Act::Gelu);
+        layers[i].up.apply(norm, wide, rows, Act::Gelu);
         break;
       case Stage::Contract:
-        linear(wide, layers[i].down, delta, rows, 4 * d, d);
+        layers[i].down.apply(wide, delta, rows);
         break;
       case Stage::FinalNorm:
         normalize(final);
@@ -243,8 +247,12 @@ Status Decoder::decode(int id, Span<float> out) {
 }
 void Decoder::reset() { state->cursor = state->last_bucket = 0; }
 Stats Decoder::stats() const {
-  return {state->cursor, state->last_bucket, 2 * state->prompts.size(),
-          4 * state->cache.size(), 4 * state->workspace.size()};
+  return {state->cursor,
+          state->last_bucket,
+          2 * state->prompts.size(),
+          4 * state->cache.size(),
+          4 * state->workspace.size(),
+          state->projection_bytes};
 }
 size_t Decoder::capacity() const { return state->cfg.capacity; }
 size_t Decoder::vocab() const { return state->cfg.vocab; }
@@ -300,7 +308,8 @@ Status PagedDecoder::release(SequenceId id) {
 PagedStats PagedDecoder::stats() const {
   std::lock_guard<std::mutex> guard(impl->lock);
   return {impl->pages.stats(), impl->engine.cache.size() * sizeof(float),
-          impl->engine.workspace.size() * sizeof(float)};
+          impl->engine.workspace.size() * sizeof(float),
+          impl->engine.projection_bytes};
 }
 bool PagedDecoder::consistent() const {
   std::lock_guard<std::mutex> guard(impl->lock);

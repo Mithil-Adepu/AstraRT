@@ -1,10 +1,12 @@
 #pragma once
 #include "astra/core/tensor.h"
+#include "astra/ops/projection.h"
 #include <map>
 #include <memory>
 namespace astra::gpt {
 struct Config {
   size_t capacity, width, heads, layers, vocab;
+  Precision precision = Precision::FP32;
 };
 struct Parameter {
   Shape shape;
@@ -12,7 +14,7 @@ struct Parameter {
 };
 using Weights = std::map<std::string, Parameter>;
 struct Stats {
-  size_t position, bucket, plans, kv_bytes, workspace_bytes;
+  size_t position, bucket, plans, kv_bytes, workspace_bytes, projection_bytes;
 };
 class Decoder {
   friend class PagedDecoder;
