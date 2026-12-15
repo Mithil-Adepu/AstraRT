@@ -94,3 +94,28 @@ def generate(engine, prompt, steps, *, seed=42, temperature=0.0, top_k=0):
         if i + 1 < steps:
             logits = engine.decode(token)
     return result
+
+
+def load_server(
+    path,
+    *,
+    blocks,
+    max_batch,
+    max_outstanding,
+    block_tokens=16,
+    buckets=None,
+    precision="fp32",
+):
+    """Create an in-process greedy generation queue with bounded admission."""
+    from _astra_gpt import Server
+
+    return _load(
+        path,
+        buckets,
+        Server.load,
+        block_tokens,
+        blocks,
+        precision,
+        max_batch,
+        max_outstanding,
+    )

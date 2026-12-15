@@ -124,3 +124,26 @@ def test_batch_exhaustion_is_atomic(checkpoint):
         pool.append_batch(ids, [3, 4])
     assert pool.stats()["tokens"] == 2
     assert pool.check()
+
+
+@pytest.mark.parametrize("mode", ["fp32", "int8"])
+def test_serving(checkpoint, mode):
+    from astrart_gpt import load_server
+
+    _, path = checkpoint
+    server = load_server(
+        path, blocks=24, block_tokens=4, max_batch=8, max_outstanding=64, precision=mode
+    )
+    single = load(path, precision=mode)
+    requests = [(list(range(1 + i % 11)), i % 12 + 1) for i in range(64)]
+    tickets = [server.submit(prompt, n) for prompt, n in requests]
+    for (prompt, n), ticket in zip(requests, tickets):
+        result, ms = ticket.result()
+        assert ms > 0
+        expected = [single.prefill(prompt).argmax()]
+        for _ in range(n - 1):
+            expected.append(single.decode(int(expected[-1])).argmax())
+        assert expected == result
+        with pytest.raises(ValueError):
+            ticket.result()
+    assert 1 <= server.peak_batch <= 8

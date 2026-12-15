@@ -1,4 +1,5 @@
 #include "astra/gpt/paged.h"
+#include "astra/gpt/server.h"
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 namespace py = pybind11;
@@ -59,6 +60,35 @@ static Decoder load(std::array<size_t, 6> config, py::object archive,
   return dec.take();
 }
 PYBIND11_MODULE(_astra_gpt, m) {
+  py::class_<Ticket>(m, "Ticket").def("result", [](Ticket &ticket) {
+    if (!ticket.valid())
+      throw py::value_error("ticket already consumed");
+    auto future = std::move(ticket);
+    auto r = [&] {
+      py::gil_scoped_release unlock;
+      return future.get();
+    }();
+    check(r.status());
+    return py::make_tuple(r.value().tokens, r.value().latency_ms);
+  });
+  py::class_<Server>(m, "Server")
+      .def_static("load",
+                  [](std::array<size_t, 6> config, py::object archive,
+                     std::vector<size_t> buckets, size_t span, size_t count,
+                     const std::string &mode, size_t batch, size_t limit) {
+                    auto [cfg, w] = checkpoint(config, archive, mode);
+                    auto d = PagedDecoder::create(
+                        cfg, std::move(w), std::move(buckets), span, count);
+                    check(d.status());
+                    return std::make_unique<Server>(d.take(), batch, limit);
+                  })
+      .def("submit",
+           [](Server &s, std::vector<int> prompt, size_t count) {
+             auto t = s.submit(std::move(prompt), count);
+             check(t.status());
+             return t.take();
+           })
+      .def_property_readonly("peak_batch", &Server::peak_batch);
   m.def("projection_simd", &projection_simd);
   py::class_<PagedDecoder>(m, "PagedDecoder")
       .def_static("load",
