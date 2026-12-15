@@ -296,6 +296,10 @@ Result<SequenceId> PagedDecoder::start(Span<const int> ids, Span<float> out,
     return Result<SequenceId>::err(s);
   return Result<SequenceId>::ok(std::move(id));
 }
+Result<SequenceId> PagedDecoder::fork(SequenceId id) {
+  std::lock_guard<std::mutex> guard(impl->lock);
+  return impl->pages.fork(id);
+}
 Status PagedDecoder::append(SequenceId id, int token, Span<float> out) {
   std::lock_guard<std::mutex> guard(impl->lock);
   return impl->engine.run(true, {&token, 1}, out, 0, &impl->pages, &id,

@@ -43,3 +43,21 @@ TEST(Pages, Churn) {
     ASSERT_TRUE(pool.release(id).ok());
   EXPECT_EQ(pool.stats().free_blocks, 23u);
 }
+TEST(Pages, ImmutableSharedPrefix) {
+  PageDirectory pool(2, 4, 6);
+  auto a = pool.create(4).take();
+  auto b = pool.fork(a).take();
+  EXPECT_EQ(pool.stats().free_blocks, 2u);
+  ASSERT_TRUE(pool.append(a).ok());
+  EXPECT_FALSE(pool.fork(a).ok());
+  ASSERT_TRUE(pool.append(b).ok());
+  EXPECT_NE(pool.table(a)[2], pool.table(b)[2]);
+  EXPECT_EQ(pool.table(a)[1], pool.table(b)[1]);
+  EXPECT_EQ(pool.stats().tail_tokens, 2u);
+  ASSERT_TRUE(pool.release(a).ok());
+  EXPECT_TRUE(pool.consistent());
+  EXPECT_EQ(pool.stats().free_blocks, 1u);
+  ASSERT_TRUE(pool.release(b).ok());
+  EXPECT_EQ(pool.stats().free_blocks, 4u);
+  EXPECT_TRUE(pool.consistent());
+}

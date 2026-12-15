@@ -19,6 +19,7 @@ public:
                                      size_t block_tokens, size_t blocks);
   Result<SequenceId> start(Span<const int> prompt, Span<float> logits,
                            int pad = 0);
+  Result<SequenceId> fork(SequenceId);
   Status append(SequenceId, int token, Span<float> logits);
   Status release(SequenceId);
   PagedStats stats() const;

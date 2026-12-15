@@ -17,15 +17,16 @@ class PageDirectory {
   };
   size_t span_, limit_;
   std::vector<size_t> free_;
-  std::vector<SequenceId> owner_;
+  std::vector<size_t> refs_;
   std::map<SequenceId, Entry> entries_;
   SequenceId next_ = 1;
   size_t required(size_t n) const { return n / span_ + (n % span_ != 0); }
-  void extend(SequenceId, Entry &, size_t);
+  void extend(Entry &, size_t);
 
 public:
   PageDirectory(size_t block_tokens, size_t blocks, size_t capacity);
   Result<SequenceId> create(size_t length);
+  Result<SequenceId> fork(SequenceId);
   Status append(SequenceId);
   Status release(SequenceId);
   size_t length(SequenceId) const;
