@@ -261,3 +261,57 @@ Each model uses seed 42, random weights, a 256-token vocabulary and a
 each mode with FP32 at the same 17 target positions. This short synthetic
 test measures numerical drift only. Evaluate a trained checkpoint on
 held-out text before drawing conclusions about language quality.
+
+## v4 concurrent serving
+
+Run `make bench-serving` at revision `e34cc7a`. See the
+[method](METHODOLOGY.md#v4-serving-and-graph-concurrency),
+[host](results/v4/host.json), [CSV](results/v4/timing.csv) and
+[all trials](results/v4/samples.json). GCC 14.2 used `-O3 -DNDEBUG` on a
+Xeon Platinum 8573C Linux VM with three visible CPUs and two CPUs of quota.
+No pinning. The release runtime used AVX2, FMA and F16C.
+
+### Greedy generation
+
+One compute worker served 32 simultaneous outstanding slots. Each burst
+submitted 32 prompts of 4–12 tokens and requested 8–16 generated tokens
+each, 374 generated tokens in total. The seeded INT8 GPT had two layers,
+width 128, four heads, vocabulary 256 and context 64. The pool held 128
+blocks of eight tokens. All runs produced identical token IDs across
+batch sizes. Each reached its configured maximum decode batch.
+
+| Max batch | Tokens/s | Request p50 ms | Request p95 ms | Burst median ms | Burst p95 ms | Burst CV |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 9,833 | 19.94 | 38.94 | 38.03 | 46.90 | 12.8% |
+| 2 | 12,202 | 16.66 | 30.96 | 30.65 | 34.53 | 7.6% |
+| 4 | 14,814 | 14.49 | 26.24 | 25.25 | 29.44 | 7.7% |
+| 8 | 14,991 | 17.66 | 31.72 | 24.95 | 37.11 | 18.8% |
+| 16 | 14,414 | 20.95 | 31.86 | 25.95 | 35.09 | 13.8% |
+
+![Serving throughput and latency by batch](results/v4/serving.png)
+
+Batch four improved median throughput by 51% over batch one and had the
+lowest observed request p95. The compressed kernel reuses widened weights
+across four rows. Increasing the cap further still leaves prompt prefill
+serial and can delay early requests while new prompts run. Every setting
+exceeded 5% CV after retry. The small throughput gap between four and
+eight is inconclusive. These are local burst measurements with queueing,
+excluding loading, tokenization and network transport. The model and
+workload differ from the v3 stream test.
+
+### Independent graph branches
+
+Two prepacked linear layers each multiply a 128×512 input by a 512×512
+matrix. Add joins the outputs. Both configurations used one thread per
+operation. After three warmups and one retry, 101 calls gave the following
+results. All output arrays matched exactly.
+
+| Workers | Median ms | p95 ms | CV |
+|---:|---:|---:|---:|
+| 1 synchronous | 1.658 | 2.837 | 26.0% |
+| 2 queued | 1.620 | 2.946 | 29.6% |
+
+The median difference is small compared with variability and p95 rose.
+This study shows no clear advantage for two workers. Queue synchronization
+and a serial join limit the possible savings. Keep synchronous execution
+as the default.
