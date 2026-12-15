@@ -89,3 +89,25 @@ def test_pack(tmp_path, threads):
     np.testing.assert_allclose(
         rt.run(x.numpy()), model(x).detach().numpy(), atol=1e-5, rtol=1e-4
     )
+
+
+def test_fold(tmp_path):
+    model = MLP()
+    x = torch.randn(8, 64)
+    g = export(model, x, tmp_path)
+    i = g["nodes"][1]["in"][1]
+    j = len(g["tensors"])
+    g["tensors"].append(
+        dict(id=j, name="constant", kind="activation", dtype="f32", shape=[128])
+    )
+    g["nodes"][1]["in"][1] = j
+    g["nodes"].insert(0, {"id": 0, "op": "Relu", "in": [i], "out": [j], "attrs": {}})
+    for index, node in enumerate(g["nodes"]):
+        node["id"] = index
+    (tmp_path / "graph.json").write_text(json.dumps(g))
+    rt = Runtime.load(tmp_path)
+    assert rt.native.stats()["nodes"] == 5
+    model.fc1.bias.data.relu_()
+    np.testing.assert_allclose(
+        rt.run(x.numpy()), model(x).detach().numpy(), atol=1e-5, rtol=1e-4
+    )

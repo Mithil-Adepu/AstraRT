@@ -24,6 +24,10 @@ class WeightStore {
   std::vector<PackedB> packed_;
 
 public:
+  void own_constant(int id, Block b) {
+    raw_.at(id) = b.get();
+    packed_buffers_.push_back(std::move(b));
+  }
   Status prepack(const Graph &, const PackSpec &);
   const PackedB *get_packed(int id) const {
     return packed_.empty() || !packed_.at(id).data ? nullptr : &packed_[id];

@@ -40,3 +40,37 @@ separate evidence. OpenBLAS can exceed the noisy AVX2 probe because its
 kernel and available instruction set differ. This roof is a reference
 for our kernel. Theoretical peak is NOT MEASURED because host frequency
 and execution resources are hidden by the VM.
+
+## E2–E5 · MLP memory and execution
+
+Revision `fc77bf9`, one thread, same host, GCC and release flags. MLP
+64 → 128 → 16 with bias and hidden ReLU. [Allocation replay](results/alloc.csv)
+uses 501 iterations and one warmup. [Inference](results/mlp.csv) uses five
+warmups and 51 iterations including Python calls. Packing is a single setup
+sample per model. CV above 5% after retry is common. Read small differences
+as inconclusive.
+
+| Study | Baseline | Variant | Interpretation |
+|---|---|---|---|
+| E2 batch 8 | System 4 calls, 0.256 µs | Pool 4 calls, 0.466 µs, peak external fragmentation 50% | First-fit pooling lost. System CV 1282% |
+| E2 arena | 4 allocations per inference | 1 persistent block, 0.019 µs bump/reset | Excludes block creation and planning |
+| E3 batch 8 | Real system allocation peak 8192 B (0.0078125 MiB) | Planned 8192 B, raw and aligned lower bounds 8192 B | 100% utilization, no padding or heap scratch |
+| E4 prepacked batch 8 | 5 nodes, 4.512 µs | 2 nodes, 4.172 µs | Arena 4096 B (0.00390625 MiB) |
+| E5 fused batch 8 | Pack per call 8.474 µs | Prepacked 4.172 µs, setup 8.299 µs | Strong gain, noisy baseline |
+| E5 fused batch 1 | 4.171 µs | 4.216 µs | V2 skips packed data. No gain |
+
+No reuse would reserve 12800 B (0.01221 MiB) for the four intermediates.
+Fusion removes three materializations, saving 17408 logical bytes of
+writes plus subsequent reads at batch 8. This is logical traffic, not a
+hardware counter. Packing improved measured medians from batch 8 onward.
+Allocation latency excludes the untimed real computation used to obtain
+peak payload. The free-list reserves 12288 B. Stack panel storage and
+persistent weights are outside activation accounting.
+
+## E6 · OpenMP V6
+
+Revision `2300594`, [scaling CSV](results/v6.csv), 11 trials per setting.
+At 512, one, two and three threads achieved 72.74, 130.24 and 119.19
+GFLOP/s. Speedups were 1, 1.79 and 1.64, efficiencies 100%, 90% and 55%.
+Three threads exceeded the guest quota and had 126% CV. At 64 there was
+only one row block and additional threads lost. Use one thread by default.

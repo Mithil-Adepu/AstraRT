@@ -1,4 +1,5 @@
 #include "astra/graph/optimizer.h"
+#include "astra/ops/ops.h"
 namespace astra {
 // Keep original ids until all consumers have been rewritten.
 Status optimize(Graph &g, WeightStore &w, bool fuse) {
@@ -15,6 +16,26 @@ Status optimize(Graph &g, WeightStore &w, bool fuse) {
   std::vector<Node> nodes;
   for (auto &n : g.nodes) {
     int x = n.in[0], y = n.out[0];
+    if ((n.op == Op::Relu || n.op == Op::Add) &&
+        g.tensors[y].kind == Kind::Activation &&
+        std::all_of(n.in.begin(), n.in.end(), [&](int id) {
+          return g.tensors[id].kind == Kind::Weight;
+        })) {
+      auto b = block(bytes(g.tensors[y].shape).value());
+      if (!b)
+        return {Code::OOM, "fold constant"};
+      auto dst = static_cast<float *>(b.get());
+      auto src = static_cast<const float *>(w.get(x));
+      auto count = numel(g.tensors[y].shape).value();
+      if (n.op == Op::Relu)
+        relu(src, dst, count);
+      else
+        add(src, static_cast<const float *>(w.get(n.in[1])), dst, count,
+            numel(g.tensors[n.in[1]].shape).value());
+      w.own_constant(y, std::move(b));
+      g.tensors[y].kind = Kind::Weight;
+      continue;
+    }
     if (fuse && uses[x] == 1 && producer[x] >= 0 &&
         g.tensors[x].kind == Kind::Activation) {
       auto &prev = nodes[producer[x]];
