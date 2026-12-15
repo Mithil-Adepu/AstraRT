@@ -16,3 +16,24 @@ def test_transformer(tmp_path, bench):
     for fused in (False, True):
         rt = Runtime.load(tmp_path, fuse=fused, prepack=fused)
         np.testing.assert_allclose(rt.run(x.numpy()), expected, atol=1e-5, rtol=1e-4)
+
+
+def test_trace(tmp_path):
+    import json
+
+    model = TransformerBlock()
+    x = torch.randn(*model.shape)
+    graph = export(model, x, tmp_path)
+    rt = Runtime.load(tmp_path, profile=True, capture=True)
+    output = rt.run(x.numpy())
+    path = tmp_path / "trace.json"
+    rt.native.trace(str(path))
+    events = json.loads(path.read_text())
+    assert all(e["ph"] == "X" and e["dur"] >= 0 for e in events)
+    assert any(e["args"]["pack_ns"] > 0 for e in events if e["name"] == "MatMul")
+    acts = rt.native.activations()
+    assert len(acts) == len(events)
+    np.testing.assert_array_equal(list(acts.values())[-1], output)
+    np.testing.assert_allclose(
+        list(acts.values())[0], model.ln1(x).detach().numpy(), rtol=1e-4, atol=1e-5
+    )

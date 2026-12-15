@@ -1,3 +1,4 @@
+#include "astra/profiler/profiler.h"
 #pragma once
 #include "astra/backend/backend.h"
 #include "astra/memory/planner.h"
@@ -8,10 +9,13 @@ struct ExecOpts {
   bool stage_io = false;
   bool profile = false;
   bool prepack = false;
+  bool capture = false;
 };
 
 class Executor {
 public:
+  std::vector<Event> events;
+  std::vector<std::vector<float>> snapshots;
   size_t io_copy_bytes = 0;
   double pack_us = 0;
   static Result<Executor> create(Graph &&, WeightStore &&, Plan &&,

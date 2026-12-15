@@ -15,18 +15,41 @@ PYBIND11_MODULE(_astrart, m) {
   py::class_<Executor>(m, "Runtime")
       .def_static(
           "load",
-          [](std::string path, int threads, bool fuse, bool prepack) {
+          [](std::string path, int threads, bool fuse, bool prepack,
+             bool profile, bool capture) {
             auto g = checked(load_graph(path + "/graph.json"));
             auto w = checked(WeightStore::load(path + "/weights.bin", g));
             auto s = optimize(g, w, fuse);
             if (!s.ok())
               throw py::value_error(s.msg);
-            return checked(Executor::create(std::move(g), std::move(w), {},
-                                            std::make_unique<CpuBackend>(),
-                                            {threads, false, false, prepack}));
+            return checked(Executor::create(
+                std::move(g), std::move(w), {}, std::make_unique<CpuBackend>(),
+                {threads, false, profile, prepack, capture}));
           },
           py::arg("path"), py::arg("threads") = 1, py::arg("fuse") = false,
-          py::arg("prepack") = false)
+          py::arg("prepack") = false, py::arg("profile") = false,
+          py::arg("capture") = false)
+      .def("trace",
+           [](Executor &e, const std::string &path) {
+             auto s = dump_chrome_trace(e.events, path);
+             if (!s.ok())
+               throw py::value_error(s.msg);
+           })
+      .def("activations",
+           [](Executor &e) {
+             py::dict values;
+             for (auto &node : e.graph().nodes) {
+               if (e.snapshots.empty())
+                 throw py::value_error("capture disabled");
+               auto &t = e.graph().tensors[node.out[0]];
+               Array data(
+                   std::vector<py::ssize_t>(t.shape.begin(), t.shape.end()));
+               auto &v = e.snapshots[node.id];
+               std::copy(v.begin(), v.end(), data.mutable_data());
+               values[py::str(t.name)] = data;
+             }
+             return values;
+           })
       .def("stats",
            [](Executor &e) {
              auto &p = e.plan();

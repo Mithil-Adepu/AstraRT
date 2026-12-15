@@ -67,6 +67,19 @@ Result<Executor> Executor::create(Graph &&g, WeightStore &&w, Plan &&p,
         ptr = static_cast<char *>(e.arena_.get()) + p.handle[t.id].offset;
       e.slots_.push_back({t.id, ptr, t.shape, contiguous(t.shape)});
     }
+    for (auto &n : g.nodes) {
+      if (opts.profile) {
+        Event ev{n.op, n.id};
+        if (!view(n.op)) {
+          for (int id : n.in)
+            ev.counters.bytes_in += bytes(g.tensors[id].shape).value();
+          ev.counters.bytes_out = bytes(g.tensors[n.out[0]].shape).value();
+        }
+        e.events.push_back(ev);
+      }
+      if (opts.capture)
+        e.snapshots.emplace_back(numel(g.tensors[n.out[0]].shape).value());
+    }
     e.g_ = std::move(g);
     e.w_ = std::move(w);
     e.p_ = std::move(p);
@@ -131,31 +144,43 @@ Status Executor::run(Span<const TensorView> inputs,
   Status s;
   for (auto &node : g_.nodes) {
     auto &slot = slots_[node.out[0]];
-    if (view(node.op)) {
-      auto &parent = slots_[node.in[0]];
-      slot.data = parent.data;
-      if (node.op == Op::Transpose) {
-        auto &perm = std::get<std::vector<int64_t>>(node.attrs.at("perm"));
-        for (size_t i = 0; i < perm.size(); ++i)
-          slot.strides[i] = parent.strides[perm[i]];
+    {
+      Event *event = opts_.profile ? &events[node.id] : nullptr;
+      Scope timer(event);
+      ctx.pack_ns = 0;
+      if (view(node.op)) {
+        auto &parent = slots_[node.in[0]];
+        slot.data = parent.data;
+        if (node.op == Op::Transpose) {
+          auto &perm = std::get<std::vector<int64_t>>(node.attrs.at("perm"));
+          for (size_t i = 0; i < perm.size(); ++i)
+            slot.strides[i] = parent.strides[perm[i]];
+        }
+      } else {
+        TensorView args[3];
+        for (size_t i = 0; i < node.in.size(); i++)
+          args[i] = slots_[node.in[i]];
+        MutTensorView dst{slot.id, const_cast<void *>(slot.data), slot.shape,
+                          slot.strides};
+        ctx.packed = nullptr;
+        if (node.op == Op::Gemm) {
+          auto b = w_.get_packed(node.in[1]);
+          if (b && b->trans == std::get<bool>(node.attrs.at("transB")) &&
+              b->NR == (avx2() ? 128 : 96))
+            ctx.packed = b->data;
+        }
+        s = cpu_->execute(node, {args, node.in.size()}, {&dst, 1}, ctx);
+        if (!s.ok())
+          break;
       }
-      continue;
+      if (event)
+        event->pack_ns = ctx.pack_ns;
     }
-    TensorView args[3];
-    for (size_t i = 0; i < node.in.size(); i++)
-      args[i] = slots_[node.in[i]];
-    MutTensorView dst{slot.id, const_cast<void *>(slot.data), slot.shape,
-                      slot.strides};
-    ctx.packed = nullptr;
-    if (node.op == Op::Gemm) {
-      auto b = w_.get_packed(node.in[1]);
-      if (b && b->trans == std::get<bool>(node.attrs.at("transB")) &&
-          b->NR == (avx2() ? 128 : 96))
-        ctx.packed = b->data;
+    if (opts_.capture) {
+      auto &snap = snapshots[node.id];
+      for (size_t i = 0; i < snap.size(); i++)
+        snap[i] = slot.as<float>()[offset(i, slot.shape, slot.strides)];
     }
-    s = cpu_->execute(node, {args, node.in.size()}, {&dst, 1}, ctx);
-    if (!s.ok())
-      break;
   }
   if (s.ok())
     for (size_t i = 0; i < outputs.size(); i++) {
