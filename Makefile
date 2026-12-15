@@ -34,3 +34,7 @@ baseline: build
 	mkdir -p $(RESULTS)
 	build/release/gemm_bench 1 >$(RESULTS)/m1.csv
 	build/release/gemm_bench 2 | tail -n +2 >>$(RESULTS)/m1.csv
+
+.PHONY: bench-gpt
+bench-gpt: build
+	python bench/gpt.py
