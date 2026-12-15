@@ -1,6 +1,7 @@
 #include "astra/graph/graph.h"
 #include <cmath>
 namespace astra {
+static Status validate_ops(const Graph &);
 Status Graph::validate() const {
   if (version != 1)
     return {Code::BadVersion, "graph version"};
@@ -32,18 +33,20 @@ Status Graph::validate() const {
     for (int id : n.in)
       if (!valid(id) || !ready[id])
         return bad;
+    if (n.op != Op::Gemm && (n.epi.act != Act::None || n.epi.bias_id != -1))
+      return bad;
+    if (n.epi.approx != 0 && n.epi.approx != 1)
+      return bad;
     if (view(n.op) && tensors[n.out[0]].kind == Kind::Output)
       return bad;
     ready[n.out[0]] = true;
   }
   if (std::find(ready.begin(), ready.end(), false) != ready.end())
     return bad;
-  return {};
+  return validate_ops(*this);
 }
-Status infer_shapes(Graph &g) {
-  auto s = g.validate();
-  if (!s.ok())
-    return s;
+Status infer_shapes(Graph &g) { return g.validate(); }
+static Status validate_ops(const Graph &g) {
   Status bad{Code::BadFormat, "wrong attribute type or arity"};
   Status mismatch{Code::ShapeMismatch, "inconsistent tensor shapes"};
   Status unsupported{Code::UnsupportedOp, "unsupported layout or operator"};
@@ -67,7 +70,7 @@ Status infer_shapes(Graph &g) {
       case Op::Gemm: {
         if (n.in.size() != (n.epi.bias_id < 0 ? 2u : 3u) || a.size() != 3 ||
             std::get<double>(a.at("beta")) != 0 ||
-            !std::isfinite(std::get<double>(a.at("alpha"))))
+            !std::isfinite(float(std::get<double>(a.at("alpha")))))
           return bad;
         bool trans = std::get<bool>(a.at("transB"));
         auto b = input(1).shape;
@@ -141,7 +144,7 @@ Status infer_shapes(Graph &g) {
       case Op::MatMul: {
         if (n.in.size() != 2 || rank < 2 || a.size() != 3 ||
             std::get<bool>(a.at("transA")) ||
-            !std::isfinite(std::get<double>(a.at("alpha"))))
+            !std::isfinite(float(std::get<double>(a.at("alpha")))))
           return bad;
         auto b = input(1).shape;
         bool tr = std::get<bool>(a.at("transB"));
