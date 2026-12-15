@@ -37,7 +37,7 @@ jobs:
       - run: cmake --preset tsan && cmake --build --preset tsan -j2
       - run: ctest --test-dir build/tsan --output-on-failure
   wheel:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -45,6 +45,8 @@ jobs:
           python-version: '3.12'
       - run: pip install build numpy && pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: make test-wheel
+      - name: Verify the wheel glibc baseline
+        run: python tests/check_glibc.py dist/*.whl
       - uses: actions/upload-artifact@v4
         with:
           name: astrart-distributions
@@ -76,7 +78,7 @@ jobs:
           cat >"$RUNNER_TEMP/notes.md" <<NOTES
           AstraRT $version includes the C++17 CPU runtime, Python graph and GPT interfaces, optional PyTorch exporter, and generation and scoring tools.
 
-          The wheel targets CPython 3.12 on modern glibc Linux x86-64 with libgomp, libstdc++ and zlib. Use the source distribution for other environments. The demo uses random weights. No trained model is bundled.
+          The wheel targets CPython 3.12 on Linux x86-64 with glibc 2.39 or newer, libgomp, libstdc++ and zlib. Use the source distribution for other environments. The demo uses random weights. No trained model is bundled.
 
           [Installation and API compatibility]($url/RELEASE.md) · [CPU benchmarks and roofline findings]($url/BENCHMARKS.md#release-cpu-comparisons) · [Verification]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
           NOTES

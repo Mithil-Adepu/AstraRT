@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 unset PYTHONPATH
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+wheel=(dist/astrart-"$version"-*.whl)
 # Test the packaged exporter in the build environment with its CPU Torch.
-python -m pip install --no-deps --upgrade --target build/wheel-export dist/*.whl
+python -m pip install --no-deps --upgrade --target build/wheel-export "${wheel[@]}"
 export PYTHONPATH="$PWD/build/wheel-export"
 python - <<'PY'
 from pathlib import Path
@@ -24,7 +26,7 @@ PY
 # Inference must work without access to the build environment or source path.
 unset PYTHONPATH
 python -m venv build/wheel-test
-build/wheel-test/bin/python -m pip install --force-reinstall dist/*.whl
+build/wheel-test/bin/python -m pip install --force-reinstall "${wheel[@]}"
 build/wheel-test/bin/python -I tests/wheel_smoke.py build/wheel-fixtures
 build/wheel-test/bin/astrart-generate "Astra" --tokens 4 --checkpoint build/wheel-fixtures/gpt.npz
 build/wheel-test/bin/astrart-eval build/wheel-fixtures/gpt.npz README.md >build/precision-smoke.json

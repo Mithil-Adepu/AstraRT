@@ -1,17 +1,25 @@
-# AstraRT 1.0.0
+# AstraRT 1.0.1
+
+## Compatibility fix
+
+The original 1.0.0 wheel built on a rolling runner required glibc 2.43.
+Version 1.0.1 pins the Linux wheel build to Ubuntu 24.04 and checks its
+glibc symbol requirements against 2.39 before publishing. Use this wheel
+on compatible systems with glibc 2.39 or newer, or build from source.
+The graph, checkpoint and Python interfaces are unchanged.
 
 ## Install and verify
 
 The v1–v5 names describe engineering milestones. The first Python
-distribution is 1.0.0. Download the wheel, source archive and SHA256SUMS
-from the [GitHub release](https://github.com/Mithil-Adepu/AstraRT/releases/tag/v1.0.0).
+distribution was 1.0.0. Download the wheel, source archive and SHA256SUMS
+from the [GitHub release](https://github.com/Mithil-Adepu/AstraRT/releases/tag/v1.0.1).
 Use a clean directory with all three files for the checksum command.
 
 ```sh
 sha256sum -c SHA256SUMS
 python3.12 -m venv .venv
 . .venv/bin/activate
-python -m pip install ./astrart-1.0.0-cp312-cp312-linux_x86_64.whl
+python -m pip install ./astrart-1.0.1-cp312-cp312-linux_x86_64.whl
 python -c 'from importlib.metadata import version; print(version("astrart"))'
 astrart-generate --help
 astrart-eval --help
@@ -21,7 +29,7 @@ The wheel targets CPython 3.12 on modern glibc Linux x86-64. It depends
 on libgomp, libstdc++ and zlib and carries a platform-specific Linux tag.
 Use a source build if the Python ABI or system libraries differ. With
 GCC, Python development headers, OpenMP and zlib development files installed,
-run `CC=gcc CXX=g++ python -m pip install ./astrart-1.0.0.tar.gz`.
+run `CC=gcc CXX=g++ python -m pip install ./astrart-1.0.1.tar.gz`.
 The build uses isolated CMake, pybind11 and nlohmann-json dependencies.
 Source metadata permits Python 3.9 and newer. Release CI exercises 3.12.
 

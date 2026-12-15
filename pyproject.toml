@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "astrart"
-version = "1.0.0"
+version = "1.0.1"
 description = "CPU inference for static FP32 graphs and paged GPT decoding"
 readme = "README.md"
 requires-python = ">=3.9"

@@ -16,9 +16,9 @@ flowchart LR
   E --> F[Outputs and optional trace]
 ```
 
-## Install AstraRT 1.0.0
+## Install AstraRT 1.0.1
 
-[GitHub release](https://github.com/Mithil-Adepu/AstraRT/releases/tag/v1.0.0) · [API and compatibility](docs/RELEASE.md) · [External CPU comparisons](docs/BENCHMARKS.md#release-cpu-comparisons)
+[GitHub release](https://github.com/Mithil-Adepu/AstraRT/releases/tag/v1.0.1) · [API and compatibility](docs/RELEASE.md) · [External CPU comparisons](docs/BENCHMARKS.md#release-cpu-comparisons)
 
 For CPython 3.12 on compatible x86-64 Linux systems, install the wheel
 in a virtual environment with OpenMP, zlib and the C++ runtime available.
@@ -26,7 +26,7 @@ in a virtual environment with OpenMP, zlib and the C++ runtime available.
 ```sh
 python3.12 -m venv .venv
 . .venv/bin/activate
-python -m pip install https://github.com/Mithil-Adepu/AstraRT/releases/download/v1.0.0/astrart-1.0.0-cp312-cp312-linux_x86_64.whl
+python -m pip install https://github.com/Mithil-Adepu/AstraRT/releases/download/v1.0.1/astrart-1.0.1-cp312-cp312-linux_x86_64.whl
 astrart-generate --help
 ```
 
@@ -177,4 +177,4 @@ quota. Extra threads and packing can slow small inputs.
 | v3 | Mixed precision → quantization → error analysis | [Logit error and measured decode cost](docs/BENCHMARKS.md#v3-projection-precision) |
 | v4 | Scheduling → batching → concurrency tests | [Tail latency and race checks](docs/V4.md#reproduce-the-checks) |
 | v5 | Emulation → calibration → placement experiments | [Held-out prediction error and emulated timings](docs/BENCHMARKS.md#v5-emulated-placement) |
-| Release 1.0.0 | Package → compare → regression CI → verify | [Release guide](docs/RELEASE.md) |
+| Release 1.0.1 | Package → compare → regression CI → verify | [Release guide](docs/RELEASE.md) |

@@ -11,7 +11,7 @@ from astrart_gpt import load, load_server
 from astrart_tools.placement import CostModel
 
 assert find_spec("torch") is None
-assert version("astrart") == "1.0.0"
+assert version("astrart") == "1.0.1"
 fixtures = Path(sys.argv[1])
 mlp = fixtures / "mlp"
 x = np.fromfile(mlp / "input.bin", dtype=np.float32).reshape(8, 64)
