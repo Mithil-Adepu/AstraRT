@@ -155,3 +155,53 @@ probe. These results apply to this VM and workload.
 At this context length, projection reads dominate. Paging would address
 unused reserved KV space for mixed lengths. These data do not establish
 a latency benefit for paging.
+
+## v2B · Mixed-length KV storage
+
+[Measurements](results/v2b/paging.csv) · [Timing samples](results/v2b/samples.json) · [Lifecycle guide](V2B.md)
+
+Run `make bench-paged` after the README setup. Revision `ea10970`, same
+Xeon Platinum 8573C VM as v2A, GCC 14.2 release (-O3 -DNDEBUG), one thread.
+The seed-42 FP32 GPT has two layers, width 64, four heads, vocabulary 256
+and a 128-token limit. Each live token needs 1024 KV bytes.
+
+Eight sequences finish at lengths 8, 12, 16, 24, 40, 56, 88 and 120.
+Each prompt starts four tokens short and grows in round-robin order.
+Free alternating sequences, replace those four, grow them again and free
+everything. The control uses eight full 128-token sequences. A validation
+replay compares all 60 output vectors per case and block size against v2A
+and checks ownership, tail accounting and complete reclamation.
+
+| Workload | Block tokens | Reserved KiB | Unused tails KiB | Free KiB | Median ms | p95 ms | CV |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Mixed v2A | — | 1024 | 660 | 0 | 9.60 | 13.53 | 19.62% |
+| Mixed v2B | 4 | 512 | 0 | 148 | 8.70 | 12.21 | 18.31% |
+| Mixed v2B | 8 | 512 | 4 | 144 | 8.46 | 10.34 | 11.66% |
+| Mixed v2B | 16 | 512 | 52 | 96 | 8.18 | 10.59 | 11.74% |
+| Mixed v2B | 32 | 512 | 116 | 32 | 8.55 | 10.83 | 11.56% |
+| Full v2A | — | 1024 | 0 | 0 | 22.25 | 28.50 | 22.58% |
+| Full v2B | 4 | 1024 | 0 | 0 | 24.37 | 29.83 | 16.46% |
+| Full v2B | 8 | 1024 | 0 | 0 | 24.89 | 32.43 | 13.23% |
+| Full v2B | 16 | 1024 | 0 | 0 | 25.24 | 32.08 | 11.54% |
+| Full v2B | 32 | 1024 | 0 | 0 | 25.00 | 30.84 | 40.44% |
+
+**Mixed-length result.** v2B served the same eight sequences within a
+fixed 524288 B (0.5 MiB) budget. v2A reserved 1048576 B (1 MiB). Both
+held 372736 B (364 KiB) of useful KV at peak. The budget is explicitly
+configured. The pool does not shrink its backing allocation automatically.
+With 16-token pages, 26 of 32 blocks were occupied. Tail waste was
+52 / 416 = 12.5% of occupied capacity. Six complete blocks were available
+for another sequence. The four-token case benefits from aligned lengths.
+
+At full context paging saved no memory and increased median latency in
+every tested configuration. Smaller pages permit tighter packing but
+increase table size. Compare the KV payload only. Model weights, activation
+workspace, metadata, allocator overhead and RSS are excluded. v2A uses
+eight initialized decoders while v2B shares one weight set and workspace.
+This can change cache behavior.
+
+Each timed trial includes the complete replay and Python calls, excluding
+checkpoint loading, construction, validation and sampling. Three warmups
+preceded 21 trials. All configurations exceeded 5% population CV and were
+retried once. The table uses the second run and nearest-rank p95.
+The timing differences are workload-specific and noisy.
