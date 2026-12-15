@@ -21,7 +21,7 @@ struct Gemm {
   const float *bias = nullptr;
   Act act = Act::None;
   int approx = 0;
-  Tile tile{};
+  Tile tile = avx2() ? Tile{64, 64, 128, 6, 16} : Tile{};
   float finish(float sum, size_t j) const {
     float x = alpha * sum + (bias ? bias[j] : 0.f);
     return act == Act::Relu   ? std::max(x, 0.f)
