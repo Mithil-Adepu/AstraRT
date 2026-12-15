@@ -38,3 +38,7 @@ baseline: build
 .PHONY: bench-gpt
 bench-gpt: build
 	python bench/gpt.py
+
+.PHONY: bench-paged
+bench-paged: build
+	python bench/paged.py
