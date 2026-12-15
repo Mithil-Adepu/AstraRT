@@ -28,5 +28,6 @@ public:
   void reset();
   Stats stats() const;
   size_t vocab() const;
+  size_t capacity() const;
 };
 } // namespace astra::gpt

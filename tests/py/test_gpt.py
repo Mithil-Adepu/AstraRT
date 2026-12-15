@@ -93,3 +93,19 @@ def test_generation(tmp_path):
 
     a = run()
     assert len(a) == 12 and run() == a
+
+
+def test_generation_bounds(tmp_path):
+    path = tmp_path / "model.npz"
+    export_gpt(GPT(context=8), path)
+    engine = load(path)
+    engine.prefill([1, 2])
+    before = engine.stats()
+    with pytest.raises(ValueError):
+        generate(engine, [3], 9)
+    with pytest.raises(ValueError):
+        generate(engine, [3], 3, temperature=-1)
+    with pytest.raises(ValueError):
+        load(path, [-1, 8])
+    assert engine.stats() == before
+    assert len(generate(engine, [3], 8)) == 8

@@ -6,6 +6,8 @@ from _astra_gpt import Decoder
 
 def load(path, buckets=None):
     with np.load(path, allow_pickle=False) as archive:
+        if "config" not in archive.files:
+            raise ValueError("missing GPT configuration")
         config = archive["config"]
         if config.shape != (6,) or config.dtype != np.int64 or np.any(config <= 0):
             raise ValueError("invalid GPT configuration")
@@ -14,6 +16,13 @@ def load(path, buckets=None):
             buckets = [
                 2**i for i in range(3, limit.bit_length()) if 2**i < limit
             ] + [limit]
+        buckets = list(buckets)
+        if not buckets or any(
+            not isinstance(n, (int, np.integer)) or not 0 < n <= limit for n in buckets
+        ):
+            raise ValueError(
+                "bucket sizes must be positive integers within the context"
+            )
         return Decoder.load(config.tolist(), archive, buckets)
 
 
@@ -52,6 +61,17 @@ def generate(engine, prompt, steps, *, seed=42, temperature=0.0, top_k=0):
         raise ValueError("negative token count")
     if not steps:
         return []
+    # The final sample needs no subsequent forward pass.
+    if not len(prompt) or len(prompt) + steps - 1 > engine.capacity:
+        raise ValueError(
+            f"prompt and requested steps exceed context or prompt is empty (capacity {engine.capacity})"
+        )
+    if (
+        not 0 <= top_k <= engine.vocab
+        or not np.isfinite(temperature)
+        or temperature < 0
+    ):
+        raise ValueError("invalid sampling settings")
     rng = np.random.default_rng(seed)
     logits = engine.prefill(prompt)
     result = []

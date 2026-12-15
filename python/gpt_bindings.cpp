@@ -35,6 +35,8 @@ PYBIND11_MODULE(_astra_gpt, m) {
   py::class_<Decoder>(m, "Decoder")
       .def_static("load", &load)
       .def("reset", &Decoder::reset)
+      .def_property_readonly("capacity", &Decoder::capacity)
+      .def_property_readonly("vocab", &Decoder::vocab)
       .def("stats",
            [](Decoder &d) {
              auto s = d.stats();

@@ -215,5 +215,6 @@ Stats Decoder::stats() const {
   return {state->cursor, state->last_bucket, 2 * state->prompts.size(),
           4 * state->cache.size(), 4 * state->workspace.size()};
 }
+size_t Decoder::capacity() const { return state->cfg.capacity; }
 size_t Decoder::vocab() const { return state->cfg.vocab; }
 } // namespace astra::gpt

@@ -29,8 +29,10 @@ def main():
         path.parent.mkdir(parents=True, exist_ok=True)
         export_gpt(GPT().eval(), path)
         print("Using random demo weights. Output tests the runtime only.")
-    engine = load(path)
     try:
+        engine = load(path)
+        if engine.vocab != tokenizer.get_vocab_size():
+            parser.error("the built-in byte tokenizer requires a 256-token checkpoint")
         new = generate(
             engine,
             ids,
