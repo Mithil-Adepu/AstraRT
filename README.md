@@ -65,6 +65,16 @@ causal attention and fused residual normalization. The eight-layer benchmark
 measured 168.66 prompt tokens/s and 37.12 decode tokens/s on one VM thread.
 See the [GPT guide](docs/V2A.md) and [measurements](docs/BENCHMARKS.md#v2a--prefill-and-cached-decode).
 
+## v2B · Paged KV cache
+
+Use [the paged decoder](docs/V2B.md) to interleave multiple sequences on
+one model. Create a sequence, append individual tokens and free its blocks
+for reuse. The runtime serializes calls and rejects stale handles.
+
+Run `make bench-paged` for the [mixed-length and full-context comparison](docs/BENCHMARKS.md#v2b--mixed-length-kv-storage).
+Eight mixed-length sequences fit in 512 KiB of KV storage versus 1 MiB
+with v2A. Full contexts needed the same memory and paging added latency.
+
 ## Test and measure
 
 ```sh
@@ -112,7 +122,7 @@ quota. Extra threads and packing can slow small inputs.
 | v1 M4 | Plan lifetimes → check overlap → prepack → fuse → parallelize | Allocation counter, memory and scaling studies |
 | v1 M5 | Attention → transformer → trace → report | Per-layer and end-to-end comparisons |
 | v2A | Prefill and decode → bucket checks → sampling | [Logits, tokens/s and roofline](docs/V2A.md) |
-| v2B (planned) | Paged KV → reclamation | Block ownership and fragmentation |
+| v2B | Paged KV → reclamation | [Ownership and fragmentation](docs/V2B.md) |
 | v3 | Mixed precision → quantization → error analysis | Accuracy and measured decode cost |
 | v4 | Scheduling → batching → concurrency tests | Tail latency and race checks |
 | v5 | Emulation → calibration → placement experiments | Held-out prediction error and emulated timings |
