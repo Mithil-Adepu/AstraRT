@@ -15,4 +15,17 @@ int main() {
   rejects<std::invalid_argument>([&] { matmul(a, a, c); });
   rejects<std::invalid_argument>([&] { matmul(c, c, c); });
   rejects<std::invalid_argument>([&] { add_bias(a, bias); });
+  for (unsigned d : {1, 31, 32, 33, 65}) {
+    Tensor x({d, 37}), w({37, d + 2}), ref({d, d + 2}), got({d, d + 2});
+    for (std::size_t i = 0; i < x.size(); i++)
+      x.data()[i] = int(i % 11) - 3;
+    for (std::size_t i = 0; i < w.size(); i++)
+      w.data()[i] = int(i % 7) - 4;
+    matmul(x, w, ref, Kernel::Reference);
+    for (int repeat = 0; repeat < 2; ++repeat) {
+      matmul(x, w, got);
+      for (std::size_t i = 0; i < ref.size(); ++i)
+        CHECK(got.data()[i] == ref.data()[i]);
+    }
+  }
 }
